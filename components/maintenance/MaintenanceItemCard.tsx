@@ -1,7 +1,8 @@
 "use client";
 
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Button, Card, StatusBadge } from "@/components/ui";
+import actionStyles from "@/components/documents/VehicleDocumentsSection.module.css";
 import styles from "./MaintenanceItemCard.module.css";
 
 export type MaintenanceDisplayStatus =
@@ -29,6 +30,7 @@ type MaintenanceItemCardProps = {
   linkedDocuments?: LinkedMaintenanceDocument[];
   onOpenLinkedDocument?: (document: LinkedMaintenanceDocument) => void;
   onEdit: (trigger: HTMLButtonElement) => void;
+  onDelete?: (trigger: HTMLButtonElement) => void;
   onMarkCompleted?: (trigger: HTMLButtonElement) => void;
   onReopen?: () => void;
 };
@@ -85,6 +87,7 @@ export function MaintenanceItemCard({
   linkedDocuments = [],
   onOpenLinkedDocument,
   onEdit,
+  onDelete,
   onMarkCompleted,
   onReopen,
 }: MaintenanceItemCardProps) {
@@ -93,6 +96,29 @@ export function MaintenanceItemCard({
   const performer = selfPerformed ? "Self-performed" : serviceProvider?.trim() || null;
   const [showDocuments, setShowDocuments] = useState(false);
   const documentListId = useId();
+  const [showActions, setShowActions] = useState(false);
+  const actionId = useId();
+  const actionRootRef = useRef<HTMLDivElement>(null);
+  const actionTriggerRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    if (!showActions) return;
+
+    function onPointerDown(event: PointerEvent) {
+      if (event.target instanceof Node && !actionRootRef.current?.contains(event.target)) {
+        setShowActions(false);
+      }
+    }
+
+    document.addEventListener("pointerdown", onPointerDown);
+    return () => document.removeEventListener("pointerdown", onPointerDown);
+  }, [showActions]);
+
+  function selectAction(action: (trigger: HTMLButtonElement) => void) {
+    setShowActions(false);
+    const trigger = actionTriggerRef.current;
+    if (trigger) action(trigger);
+  }
 
   return (
     <Card tone={completed ? "subtle" : "default"} padding="md" className={styles.card}>
@@ -157,13 +183,6 @@ export function MaintenanceItemCard({
         </div>
 
         <div className={styles.actions}>
-          <Button
-            size="sm"
-            variant="ghost"
-            onClick={(event) => onEdit(event.currentTarget)}
-          >
-            Edit
-          </Button>
           {completed ? (
             <Button size="sm" variant="secondary" onClick={onReopen}>
               Reopen
@@ -177,6 +196,51 @@ export function MaintenanceItemCard({
               Mark done
             </Button>
           )}
+          <div
+            ref={actionRootRef}
+            className={actionStyles.actionMenuRoot}
+            onBlur={(event) => {
+              if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) {
+                setShowActions(false);
+              }
+            }}
+            onKeyDown={(event) => {
+              if (!showActions || event.key !== "Escape") return;
+              event.preventDefault();
+              event.stopPropagation();
+              setShowActions(false);
+              actionTriggerRef.current?.focus();
+            }}
+          >
+            <button
+              ref={actionTriggerRef}
+              type="button"
+              className={actionStyles.actionMenuTrigger}
+              aria-label={`Maintenance actions for ${title}`}
+              aria-expanded={showActions}
+              aria-controls={actionId}
+              onClick={() => setShowActions((current) => !current)}
+            >
+              <span aria-hidden="true">•••</span>
+            </button>
+            <div id={actionId} className={showActions ? actionStyles.actionMenu : undefined} hidden={!showActions}>
+              <button type="button" className={actionStyles.actionMenuItem} onClick={() => selectAction(onEdit)}>
+                Edit maintenance
+              </button>
+              {onDelete ? (
+                <>
+                  <div className={actionStyles.actionMenuSeparator} role="separator" />
+                  <button
+                    type="button"
+                    className={`${actionStyles.actionMenuItem} ${actionStyles.actionMenuDanger}`}
+                    onClick={() => selectAction(onDelete)}
+                  >
+                    Delete maintenance
+                  </button>
+                </>
+              ) : null}
+            </div>
+          </div>
         </div>
       </div>
     </Card>

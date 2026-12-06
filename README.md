@@ -8,7 +8,7 @@ A garage-scoped web app for tracking vehicles and their maintenance. Users can c
 |---|---|
 | `/login` | Sign in or create an account with email and password |
 | `/` | View the garage dashboard, maintenance alerts, and vehicles |
-| `/vehicle/[id]` | Add, edit, complete, or reopen maintenance items for a vehicle |
+| `/vehicle/[id]` | Add, edit, complete, or reopen maintenance items for a vehicle. Garage owners can delete items from the card’s overflow menu. Linked documents remain available in the vehicle’s Documents section. |
 | `/profile` | Update the signed-in user's display name |
 | `/members` | Add garage members and assign `owner` or `member` roles |
 | `/ideas` | Track garage-scoped ideas with `open`, `planned`, and `done` statuses |

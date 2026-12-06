@@ -160,6 +160,7 @@ export default function VehicleDetailPage() {
   const [displayName, setDisplayName] = useState("");
   const [vehicle, setVehicle] = useState<VehicleRow | null>(null);
   const [items, setItems] = useState<MaintenanceRow[]>([]);
+  const [ownedGarageId, setOwnedGarageId] = useState<string | null>(null);
   const [linkedDocumentsByMaintenanceId, setLinkedDocumentsByMaintenanceId] =
     useState<Record<string, LinkedMaintenanceDocument[]>>({});
 
@@ -174,6 +175,8 @@ export default function VehicleDetailPage() {
   const [notes, setNotes] = useState("");
   const [addError, setAddError] = useState<string | null>(null);
   const [addAnnouncement, setAddAnnouncement] = useState("");
+  const [isAdding, setIsAdding] = useState(false);
+  const addingRef = useRef(false);
   const addTriggerRef = useRef<HTMLButtonElement>(null);
   const addTitleInputRef = useRef<HTMLInputElement>(null);
 
@@ -201,6 +204,12 @@ export default function VehicleDetailPage() {
   const completeDateInputRef = useRef<HTMLInputElement>(null);
   const completeTriggerRef = useRef<HTMLButtonElement | null>(null);
   const maintenanceHistoryHeadingRef = useRef<HTMLHeadingElement>(null);
+  const [deletingItem, setDeletingItem] = useState<MaintenanceRow | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [isDeleting, setIsDeleting] = useState(false);
+  const deletingRef = useRef(false);
+  const deleteDialogRef = useRef<HTMLDialogElement>(null);
+  const deleteTriggerRef = useRef<HTMLButtonElement | null>(null);
 
   const canAdd = useMemo(() => title.trim().length > 0, [title]);
 
@@ -296,6 +305,7 @@ export default function VehicleDetailPage() {
     }
 
     setLinkedDocumentsByMaintenanceId(nextLinkedDocuments);
+    return vData as VehicleRow;
   }
 
   async function openLinkedDocument(document: LinkedMaintenanceDocument) {
@@ -328,7 +338,11 @@ export default function VehicleDetailPage() {
         setUserId(setup.userId);
         setDisplayName(setup.displayName);
 
-        await loadAll();
+        const currentVehicle = await loadAll();
+        const { data: isOwner } = await supabase.rpc("is_garage_owner", {
+          p_garage_id: currentVehicle.garage_id,
+        });
+        setOwnedGarageId(isOwner === true ? currentVehicle.garage_id : null);
       } catch (error: unknown) {
         alert(getErrorMessage(error));
         router.replace("/");
@@ -414,7 +428,7 @@ export default function VehicleDetailPage() {
   }, [completingItem, isCompleting, closeCompletion]);
 
   async function addItem() {
-    if (!vehicle || !userId || !canAdd) return;
+    if (!vehicle || !userId || !canAdd || addingRef.current) return;
 
     setAddAnnouncement("");
     setAddError(null);
@@ -450,25 +464,89 @@ export default function VehicleDetailPage() {
       created_by: userId,
     };
 
-    const { error } = await supabase.from("maintenance_items").insert(payload);
-    if (error) {
-      alert(error.message);
-      return;
+    addingRef.current = true;
+    setIsAdding(true);
+    try {
+      const { error } = await supabase.from("maintenance_items").insert(payload);
+      if (error) {
+        setAddError(error.message);
+        return;
+      }
+
+      try {
+        await loadAll();
+        setAddAnnouncement("Maintenance item added.");
+      } catch {
+        alert("Maintenance item added. Reload the page to refresh the list.");
+      }
+      closeAddPanel();
+    } catch {
+      setAddError("Could not confirm the save. Reload the page to check the list before trying again.");
+    } finally {
+      addingRef.current = false;
+      setIsAdding(false);
     }
+  }
 
-    setTitle("");
-    setAddMode("open");
-    setDueDate("");
-    setCompletionDate(getLocalDateInputValue());
-    setServiceMileage("");
-    setServiceProvider("");
-    setSelfPerformed(false);
-    setNotes("");
+  useEffect(() => {
+    const dialog = deleteDialogRef.current;
+    if (deletingItem && dialog && !dialog.open) dialog.showModal();
+  }, [deletingItem]);
 
-    await loadAll();
-    setShowAddItem(false);
-    setAddAnnouncement("Maintenance item added.");
-    window.requestAnimationFrame(() => addTriggerRef.current?.focus());
+  function openDelete(item: MaintenanceRow, trigger: HTMLButtonElement) {
+    deleteTriggerRef.current = trigger;
+    setDeleteError(null);
+    setDeletingItem(item);
+  }
+
+  function closeDelete(focusAddAction = false) {
+    setDeletingItem(null);
+    window.requestAnimationFrame(() => {
+      (focusAddAction ? addTriggerRef.current : deleteTriggerRef.current)?.focus();
+    });
+  }
+
+  async function deleteItem() {
+    if (!deletingItem || !vehicle || ownedGarageId !== vehicle.garage_id || deletingRef.current) return;
+
+    const itemId = deletingItem.id;
+    deletingRef.current = true;
+    setIsDeleting(true);
+    setDeleteError(null);
+    try {
+      const { data, error } = await supabase
+        .from("maintenance_items")
+        .delete()
+        .eq("id", itemId)
+        .eq("vehicle_id", vehicle.id)
+        .eq("garage_id", vehicle.garage_id)
+        .select("id")
+        .maybeSingle();
+
+      if (error || data?.id !== itemId) {
+        setDeleteError(error?.message ?? "This item could not be deleted. Check your garage permissions or reload the page.");
+        return;
+      }
+
+      setItems((current) => current.filter((item) => item.id !== itemId));
+      setLinkedDocumentsByMaintenanceId((current) => {
+        const next = { ...current };
+        delete next[itemId];
+        return next;
+      });
+      closeDelete(true);
+      setAddAnnouncement("Maintenance item deleted.");
+      try {
+        await loadAll();
+      } catch {
+        alert("Maintenance item deleted. Reload the page to refresh the rest of the list.");
+      }
+    } catch {
+      setDeleteError("Could not confirm deletion. Reload the page to verify the item before trying again.");
+    } finally {
+      deletingRef.current = false;
+      setIsDeleting(false);
+    }
   }
 
   function openCompletion(item: MaintenanceRow, trigger: HTMLButtonElement) {
@@ -722,6 +800,7 @@ export default function VehicleDetailPage() {
             aria-label={showAddItem ? "Close add maintenance item form" : "Add maintenance item"}
             aria-expanded={showAddItem}
             aria-controls="add-maintenance-panel"
+            disabled={isAdding}
             onClick={toggleAddPanel}
           >
             <span className={styles.actionLabelDesktop} aria-hidden="true">
@@ -858,11 +937,11 @@ export default function VehicleDetailPage() {
               ) : null}
 
               <div className={styles.formActions}>
-                <Button variant="ghost" onClick={closeAddPanel}>
+                <Button variant="ghost" onClick={closeAddPanel} disabled={isAdding}>
                   Cancel
                 </Button>
-                <Button type="submit" variant="primary" disabled={!canAdd}>
-                  Add maintenance item
+                <Button type="submit" variant="primary" disabled={!canAdd || isAdding}>
+                  {isAdding ? "Adding…" : "Add maintenance item"}
                 </Button>
               </div>
             </form>
@@ -890,6 +969,7 @@ export default function VehicleDetailPage() {
                   linkedDocuments={linkedDocumentsByMaintenanceId[item.id] ?? []}
                   onOpenLinkedDocument={(document) => void openLinkedDocument(document)}
                   onEdit={(trigger) => openEdit(item, trigger)}
+                  onDelete={ownedGarageId === vehicle.garage_id ? (trigger) => openDelete(item, trigger) : undefined}
                   onMarkCompleted={(trigger) => openCompletion(item, trigger)}
                 />
               </li>
@@ -937,6 +1017,7 @@ export default function VehicleDetailPage() {
                   linkedDocuments={linkedDocumentsByMaintenanceId[item.id] ?? []}
                   onOpenLinkedDocument={(document) => void openLinkedDocument(document)}
                   onEdit={(trigger) => openEdit(item, trigger)}
+                  onDelete={ownedGarageId === vehicle.garage_id ? (trigger) => openDelete(item, trigger) : undefined}
                   onReopen={() => void reopen(item.id)}
                 />
               </li>
@@ -951,8 +1032,46 @@ export default function VehicleDetailPage() {
           vehicleId={vehicle.id}
           currentUserId={userId}
           maintenanceItems={items}
-          onMaintenanceDataChange={loadAll}
+          onMaintenanceDataChange={async () => { await loadAll(); }}
         />
+      ) : null}
+
+      {deletingItem ? (
+        <dialog
+          ref={deleteDialogRef}
+          className={`${styles.dialog} ${styles.deleteDialog}`}
+          aria-labelledby="delete-maintenance-title"
+          aria-describedby="delete-maintenance-item delete-maintenance-description"
+          onCancel={(event) => {
+            event.preventDefault();
+            if (!deletingRef.current) closeDelete();
+          }}
+        >
+          <Card tone="elevated" padding="lg">
+            <h2 id="delete-maintenance-title" className={styles.dialogTitle}>Delete maintenance item?</h2>
+            <p id="delete-maintenance-item" className={styles.dialogDescription}>{deletingItem.title}</p>
+            <p id="delete-maintenance-description" className={styles.dialogDescription}>
+              This permanently removes the maintenance record. Any linked documents will remain available in the vehicle&apos;s Documents section.
+            </p>
+            <form
+              className={styles.dialogForm}
+              onSubmit={(event) => {
+                event.preventDefault();
+                void deleteItem();
+              }}
+            >
+              {deleteError ? <p role="alert" className={styles.dialogError}>{deleteError}</p> : null}
+              <div className={styles.formActions}>
+                <Button variant="ghost" disabled={isDeleting} onClick={() => closeDelete()}>
+                  Cancel
+                </Button>
+                <Button type="submit" variant="danger" disabled={isDeleting}>
+                  {isDeleting ? "Deleting…" : "Delete maintenance"}
+                </Button>
+              </div>
+            </form>
+          </Card>
+        </dialog>
       ) : null}
 
       {editingItem ? (

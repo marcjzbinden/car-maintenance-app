@@ -286,6 +286,19 @@
   overflow-y: auto;
 }
 
+.deleteDialog {
+  width: min(calc(100% - 2 * var(--page-gutter)), 32rem);
+  margin: auto;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-lg);
+  background: transparent;
+}
+
+.deleteDialog::backdrop {
+  background: var(--color-overlay);
+}
+
 .dialogTitle {
   margin: 0;
   color: var(--color-text-strong);
