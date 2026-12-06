@@ -1,6 +1,6 @@
-# Car Maintenance App
+# Digital Glovebox
 
-A garage-scoped web app for tracking vehicles and their maintenance. Users can create an account, manage vehicles, schedule maintenance, review overdue or upcoming work, manage garage members, and keep a backlog of future ideas.
+A responsive web app for households and other shared garages to track vehicles, maintenance, and private vehicle documents on desktop and mobile.
 
 ## Current features
 
@@ -8,16 +8,18 @@ A garage-scoped web app for tracking vehicles and their maintenance. Users can c
 |---|---|
 | `/login` | Sign in or create an account with email and password |
 | `/` | View the garage dashboard, maintenance alerts, and vehicles |
-| `/vehicle/[id]` | Add, edit, complete, or reopen maintenance items for a vehicle. Garage owners can delete items from the card’s overflow menu. Linked documents remain available in the vehicle’s Documents section. |
+| `/vehicle/[id]` | Manage scheduled and historical maintenance, upload and review vehicle documents, and link reviewed invoices to maintenance |
 | `/profile` | Update the signed-in user's display name |
-| `/members` | Add garage members and assign `owner` or `member` roles |
+| `/members` | View the garage roster and manage member roles where authorized |
 | `/ideas` | Track garage-scoped ideas with `open`, `planned`, and `done` statuses |
 
 Protected routes check authentication in the browser and redirect signed-out users to `/login`.
 
 The authenticated account menu includes System, Light, and Dark theme preferences. The choice is stored only in the browser, and System follows the device color-scheme preference.
 
-The app currently selects the user's first garage membership as the active garage. There is not yet a garage selector.
+New users are provisioned with a garage and an owner membership automatically. Garages support multiple users with `owner` and `member` roles. The app opens the earliest membership returned by `ensure_user_setup`. Garage selection is currently automatic. Supabase policies restrict access to each garage's data to authorized users.
+
+Maintenance records support historical completion dates, service mileage, and either a service provider or self-performed work. Owners can explicitly confirm deletion from a maintenance card's overflow menu. Deletion removes the maintenance record and its links, leaving the original vehicle documents and saved reviews available. The Add Maintenance form prevents overlapping submissions and allows recurring work with identical titles.
 
 ## Technology
 
@@ -26,7 +28,7 @@ The app currently selects the user's first garage membership as the active garag
 - TypeScript with strict mode
 - Supabase Auth and Postgres
 - Supabase JavaScript client
-- Tailwind CSS 4, although the current UI primarily uses inline React styles
+- CSS Modules, shared theme tokens and UI components, inline styles on some routes, and Tailwind CSS 4
 - npm
 - Vercel deployment
 
@@ -40,7 +42,7 @@ Install:
 
 The repository does not currently pin a Node.js version. Use a currently supported Node.js version compatible with Next.js 16, and record the chosen version here if the project standardizes one.
 
-The application also requires an existing Supabase backend with the expected tables, RLS policies, and database function. Database migrations are not currently included in this repository.
+Development currently requires an existing Supabase backend with the expected schema, policies, RPCs, and private document bucket. A reproducible local backend setup remains on the roadmap.
 
 ## Development setup
 
@@ -104,26 +106,21 @@ Other commands:
 npm run lint
 npm run build
 npm run start
+npm audit
+npm audit --omit=dev
 ```
 
 `npm run start` requires a successful `npm run build` first.
 
-There is no automated test suite yet. The current lint baseline also contains existing errors and a warning; distinguish those from problems introduced by new work.
+The repository has no automated test suite yet. Run lint and the production build, then smoke-test affected workflows against a non-production backend.
 
 ## Supabase dependency and security
 
-The browser communicates directly with Supabase for authentication and application data. Row Level Security and reviewed database functions are therefore the primary authorization boundary; client-side checks are not sufficient security.
+The browser communicates directly with Supabase for authentication and application data. Row Level Security, Storage policies, and reviewed database functions enforce authorization. Client-side checks control the interface. The server-side document analysis route also uses the signed-in user's Supabase credentials so the same policies govern document access.
 
-The frontend currently references:
+The application uses `garages`, `garage_members`, `profiles`, `vehicles`, `maintenance_items`, `ideas`, `vehicle_documents`, `vehicle_document_reviews`, and `maintenance_item_documents`. The `ensure_user_setup` RPC resolves the active garage and repairs missing initial setup. Role management uses `set_garage_member_role`, and the vehicle page uses `is_garage_owner` to decide whether to offer owner actions.
 
-- `garage_members`
-- `profiles`
-- `vehicles`
-- `maintenance_items`
-- `ideas`
-- `add_garage_member` RPC
-
-The exact schema, constraints, triggers, RPC implementation, and RLS policies are not included in this repository, so a fresh Supabase project cannot currently be reconstructed from source alone. The process for creating a user's initial garage membership is also not documented.
+The public schema snapshot is in `supabase/baseline/`, incremental migrations are in `supabase/migrations/`, and generated types are in `lib/database.types.ts`. The snapshot sits outside the migration directory, and the CLI config references an untracked `seed.sql`. The full clean-start sequence still needs to be documented and verified.
 
 Before changing schema, SQL, RPCs, RLS policies, or production data, explain the proposed change and obtain explicit approval. Provide SQL separately for review before running it.
 
@@ -183,26 +180,24 @@ Run `npm run build` locally before intentionally pushing a production change.
 9. Run lint and a production build before shipping.
 10. Review Supabase and Vercel settings before any backend or deployment action.
 
-## Future AI-assisted document processing
+## Vehicle documents and AI review
 
-A future version of the app could act as a more complete digital glovebox by letting users upload documents for a specific vehicle. Initial document types could include inspection reports, registration documents, and repair invoices.
+Originals are saved to private Supabase Storage. Authorized users open or download them using short-lived signed URLs. The server-side `POST /api/documents/analyze` route validates the user's session, reads the authorized file, and asks OpenAI for a structured proposal. Analysis supports PDF, JPEG, PNG, and WebP.
 
-The intended experience is:
+Users can compare the original with proposed fields such as expiration date, service date, mileage, provider, completed work, recommendations, and invoice total. Users can also enter a review manually. A review is editable and persists when the user explicitly saves it. Re-analysis preserves the saved review and any open draft, presenting the new result separately. Replacing unsaved edits with that proposal requires confirmation.
 
-- Save each original document in private Supabase Storage with access limited to authorized garage members.
-- Process documents on the server with OpenAI so API credentials and document-processing logic are never exposed to the browser.
-- Extract inspection and registration expiration dates for review.
-- Extract structured repair-invoice details such as the repair date, shop, services performed, parts, totals, and other useful vehicle-maintenance information when present.
-- Preserve structured extraction results as a reviewable draft rather than treating AI output as authoritative.
-- Require the user to review, correct, and explicitly approve extracted information before it is written to application records.
+Users can link a saved repair-invoice review to existing maintenance on the same vehicle and explicitly apply selected date, mileage, and provider fields during or after linking. AI output remains a proposal. Maintenance creation and synchronization always require a separate user action.
 
-### Staged implementation plan
+## Development roadmap
 
-1. Define the supported document types, review experience, privacy expectations, and extraction fields.
-2. Add authenticated vehicle document uploads and private original-file storage.
-3. Add a server-side processing workflow that sends supported documents to OpenAI and returns structured draft results.
-4. Build a review screen where users can compare the original document with extracted fields and make corrections.
-5. Add explicit approval and persistence of reviewed results, followed by retry handling, processing status, and operational monitoring.
+- Make local Supabase reproducible with a verified snapshot and migration sequence, seed handling, generated types, and garage-isolation checks.
+- Add optional structured service cost to maintenance records. Invoice totals are currently stored on document reviews.
+- Improve field-by-field application of reviewed invoices to existing maintenance and support explicit creation of a completed record with its source invoice linked.
+- Suggest possible maintenance matches with AI and require users to confirm each match.
+- Add registration and inspection expiration reminders, vehicle odometer history, and mileage-based reminders.
+- Make saved document reviews compact and collapsible.
+- Evaluate authenticated document serving as an alternative to short-lived signed URLs.
+- Improve analysis retry handling, durable processing status, and operational monitoring.
 
 Any required database schema, SQL, Storage policy, RLS policy, or RPC changes must be designed and reviewed separately before implementation.
 
@@ -222,7 +217,6 @@ This is future work and is not implemented yet.
 ## Known project gaps
 
 - No pinned Node.js version
-- No checked-in Supabase migrations or generated database types
-- No documented initial garage provisioning process
+- No verified clean-start Supabase workflow
 - No automated tests
 - No centralized server-side authentication guard

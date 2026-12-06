@@ -100,8 +100,8 @@ export default function IdeasPage() {
       setDetails("");
 
       await loadIdeas(garageId);
-    } catch (e: any) {
-      alert(e?.message ?? "Failed to add idea.");
+    } catch (error: unknown) {
+      alert(getErrorMessage(error, "Failed to add idea."));
     } finally {
       setSaving(false);
     }

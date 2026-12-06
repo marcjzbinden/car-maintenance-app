@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
+import { getErrorMessage } from "@/lib/garageSetup";
 import { supabase } from "@/lib/supabaseClient";
 import { colors, pageStyle, panelStyle, inputStyle, buttonStyle, disabledButtonStyle } from "@/app/uiStyles";
 
@@ -58,8 +59,8 @@ export default function LoginPage() {
 
         router.push("/"); // consistent with your nav pattern
       }
-    } catch (e: any) {
-      setMsg(e?.message ?? "Something went wrong");
+    } catch (error: unknown) {
+      setMsg(getErrorMessage(error, "Something went wrong"));
     } finally {
       setBusy(false);
     }

@@ -6,15 +6,19 @@ type AuthenticatedGarage = {
   userId: string;
 };
 
-export function getErrorMessage(error: unknown) {
+export function getErrorMessage(error: unknown, fallback = "Something went wrong.") {
   if (error instanceof Error) return error.message;
 
-  if (typeof error === "object" && error !== null && "message" in error) {
-    const message = (error as { message?: unknown }).message;
-    if (typeof message === "string") return message;
+  if (
+    typeof error === "object" &&
+    error !== null &&
+    "message" in error &&
+    typeof error.message === "string"
+  ) {
+    return error.message;
   }
 
-  return "Something went wrong.";
+  return fallback;
 }
 
 export async function ensureUserSetup() {

@@ -2,7 +2,7 @@
 
 ## Project overview
 
-This repository contains a Next.js App Router car-maintenance application backed by Supabase.
+Digital Glovebox is a Next.js App Router application for shared garages, vehicle maintenance, and private vehicle documents, backed by Supabase.
 
 Core technologies:
 
@@ -10,10 +10,10 @@ Core technologies:
 - React 19
 - TypeScript in strict mode
 - Supabase Auth and Postgres
-- Tailwind CSS 4, although most current UI styling uses inline React styles
+- Tailwind CSS 4, CSS Modules, and inline React styles on existing routes
 - npm and `package-lock.json`
 
-The application is garage-scoped. Users access vehicles, maintenance items, members, and ideas through their garage membership.
+The application is garage-scoped. Users access vehicles, maintenance items, documents, members, and ideas through their garage membership. New users receive a garage and owner membership automatically.
 
 ## Repository map
 
@@ -22,13 +22,20 @@ The application is garage-scoped. Users access vehicles, maintenance items, memb
 - `app/profile/page.tsx`: Auth metadata profile editing
 - `app/members/page.tsx`: garage membership and role management
 - `app/ideas/page.tsx`: garage-scoped idea tracker
-- `app/vehicle/[id]/page.tsx`: vehicle maintenance management
+- `app/vehicle/[id]/page.tsx`: vehicle maintenance and document workflows
+- `app/api/documents/analyze/route.ts`: authenticated server-side OpenAI document analysis
+- `components/documents/`: private uploads, document review, and invoice-to-maintenance linking
+- `components/maintenance/`: maintenance cards and actions
+- `components/ui/`: shared responsive UI and theme primitives
 - `app/uiStyles.ts`: shared inline style primitives
 - `app/globals.css`: Tailwind import and global styles
 - `lib/supabaseClient.ts`: browser Supabase client
+- `lib/garageSetup.ts`: authenticated garage setup and selection
+- `lib/database.types.ts`: generated Supabase database types
+- `supabase/baseline/` and `supabase/migrations/`: public schema snapshot and incremental migrations
 - `public/`: static assets
 
-There are currently no server routes, middleware, automated tests, checked-in Supabase migrations, or generated database types.
+The project currently has no middleware or automated test suite. A clean-start local Supabase workflow remains to be verified.
 
 ## Commands
 
@@ -51,29 +58,37 @@ The browser client requires:
 - `NEXT_PUBLIC_SUPABASE_URL`
 - `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`
 
+Document analysis requires the server-only `OPENAI_API_KEY`. Keep it out of browser code and `NEXT_PUBLIC_*` variables.
+
 Never print, commit, copy, or expose values from `.env.local` or other `.env*` files.
 
 Never introduce a Supabase service-role key into browser code or any `NEXT_PUBLIC_*` variable. Administrative operations belong in a trusted server environment.
 
 ## Supabase safety
 
-The application currently calls Supabase directly from client components. Treat Row Level Security and database functions as the security boundary.
+Client components call Supabase directly. The document analysis route validates the user's token and uses their authorization for document access. Treat Row Level Security, Storage policies, and reviewed database functions as the security boundary.
 
 Tables currently referenced:
 
 - `garage_members`
+- `garages`
 - `profiles`
 - `vehicles`
 - `maintenance_items`
 - `ideas`
+- `vehicle_documents`
+- `vehicle_document_reviews`
+- `maintenance_item_documents`
 
-RPC currently referenced:
+Key RPCs used by the application:
 
-- `add_garage_member`
+- `ensure_user_setup`
+- `set_garage_member_role`
+- `is_garage_owner`
 
 Before changing queries or mutations:
 
-1. Preserve garage scoping.
+1. Preserve garage scoping and vehicle scoping for vehicle-specific data.
 2. Preserve authenticated-user ownership fields such as `created_by`.
 3. Do not assume client-side checks provide authorization.
 4. Verify that sensitive writes are protected by RLS or a security-reviewed RPC.
@@ -83,20 +98,30 @@ Before changing queries or mutations:
 
 Any schema or RLS change should be represented by a reviewed migration rather than described only as a dashboard operation.
 
-Do not execute or propose executing schema changes, RLS policy changes, SQL, RPC changes, or destructive database operations without first explaining the change and receiving explicit user approval. Provide SQL separately for review before it is run.
+Do not execute or propose executing schema changes, RLS or Storage policy changes, SQL, RPC changes, or destructive database operations without first explaining the change and receiving explicit user approval. Provide SQL separately for review before it is run.
 
 ## Current domain assumptions
 
 - A user can have one or more `garage_members` rows.
-- The UI currently treats the first returned membership as the active garage.
+- `ensure_user_setup` selects the earliest membership as the active garage and fills in missing setup as needed.
 - Vehicles and ideas belong to a garage.
 - Maintenance items belong to both a garage and a vehicle.
 - Roles currently used by the UI are `owner` and `member`.
 - Idea statuses currently used are `open`, `planned`, and `done`.
 - A maintenance item is completed when `completed_at` is non-null.
+- Completed records support historical service dates, service mileage, and a provider or self-performed work.
+- Only garage owners can delete maintenance after explicit confirmation. Check the returned row before reporting success. The existing cascade removes document links while preserving original documents, saved reviews, and Storage objects.
+- Add Maintenance prevents overlapping submissions. Identical titles are valid for recurring work.
 - An incomplete item is overdue before today and upcoming when due within 30 days.
 
 Do not change these rules incidentally. If business behavior must change, make it explicit and keep all screens consistent.
+
+## Documents and AI
+
+- Keep originals in private Supabase Storage and use short-lived signed URLs for authorized access.
+- Keep OpenAI requests server-side. Treat extraction as an editable proposal and require explicit human review and confirmation before persisting reviewed information.
+- Preserve saved reviews and unsaved edits when re-analyzing a document. Present the result separately and require confirmation before replacing unsaved edits.
+- Link saved repair invoices to maintenance on the same vehicle. Applying reviewed fields requires an explicit user action. Never create maintenance records or synchronize maintenance data automatically from AI output.
 
 ## Authentication and routing
 
@@ -110,7 +135,7 @@ When editing authentication:
 - Remember that route guards improve UX but do not replace RLS.
 - Do not add middleware or server-side auth architecture as an incidental refactor.
 
-Routes:
+Page routes:
 
 - `/login`
 - `/`
@@ -119,18 +144,20 @@ Routes:
 - `/ideas`
 - `/vehicle/[id]`
 
+The document analysis API is `POST /api/documents/analyze`.
+
 ## UI conventions
 
 The existing UI uses:
 
-- A dark gray palette
-- Centered page widths around 720–820px
-- Inline `CSSProperties`
-- Shared primitives from `app/uiStyles.ts`
+- System, Light, and Dark themes
+- Responsive desktop and mobile layouts
+- CSS Modules, shared theme tokens, and components from `components/ui/`
+- Inline `CSSProperties` and primitives from `app/uiStyles.ts` on existing routes
 - Rounded panels, inputs, and buttons
 - Red/amber maintenance urgency states
 
-For small changes, follow the existing visual language and reuse `app/uiStyles.ts` where possible.
+For small changes, follow the existing visual language and reuse the shared components, theme tokens, and `app/uiStyles.ts` where appropriate.
 
 Do not introduce a new component library, state library, form library, or styling system without explicit approval. Tailwind is installed, but converting existing inline styles to Tailwind should be treated as a deliberate migration.
 
