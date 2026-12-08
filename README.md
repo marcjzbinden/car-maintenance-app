@@ -221,31 +221,9 @@ The initial review starts from an AI-generated proposal. Users compare it with t
 
 Users can link a saved repair-invoice review to existing maintenance on the same vehicle and explicitly apply selected date, mileage, and provider fields during or after linking. AI output remains a proposal. Maintenance creation and synchronization always require a separate user action.
 
-## Development roadmap
+## Product roadmap
 
-- Add a blank manual review form for newly uploaded documents so users can complete the entire review workflow without AI. Initial review creation in the app currently requires an AI proposal.
-- Add optional structured service cost to maintenance records. Invoice totals are currently stored on document reviews.
-- Improve field-by-field application of reviewed invoices to existing maintenance and support explicit creation of a completed record with its source invoice linked.
-- Suggest possible maintenance matches with AI and require users to confirm each match.
-- Add registration and inspection expiration reminders, vehicle odometer history, and mileage-based reminders.
-- Make saved document reviews compact and collapsible.
-- Evaluate authenticated document serving as an alternative to short-lived signed URLs.
-- Improve analysis retry handling, durable processing status, and operational monitoring.
-
-Any required database schema, SQL, Storage policy, RLS policy, or RPC changes must be designed and reviewed separately before implementation.
-
-## Future registration and abuse protection
-
-Before Digital Glovebox is opened to broader external use:
-
-- Re-enable email confirmation. The signup flow should continue supporting both an immediate authenticated session and an email-confirmation flow.
-- Treat email confirmation as identity verification, not complete abuse prevention; it does not stop arbitrary account creation by itself.
-- Evaluate bot or CAPTCHA protection, signup rate limiting, reasonable account/garage/resource limits, and abuse monitoring.
-- Consider a controlled beta using invite-only registration, invite codes, or an approved-email mechanism instead of unrestricted public signup.
-- Avoid building a site-wide administration console unless actual usage demonstrates a need for one.
-- Keep external-user onboarding simple while preserving complete isolation between unrelated garages.
-
-This is future work and is not implemented yet.
+See [ROADMAP.md](ROADMAP.md) for the product vision, planned capabilities, and provisional priorities. [AGENTS.md](AGENTS.md) remains authoritative for development and security. Roadmap items require separate implementation and database approvals.
 
 ## Known project gaps
 

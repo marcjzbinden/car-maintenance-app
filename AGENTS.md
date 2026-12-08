@@ -15,6 +15,8 @@ Core technologies:
 
 The application is garage-scoped. Users access vehicles, maintenance items, documents, members, and ideas through their garage membership. New users receive a garage and owner membership automatically.
 
+Consult [ROADMAP.md](ROADMAP.md) for product context and provisional priorities. The guardrails in this file remain authoritative, and roadmap items require separate approval before implementation or database changes.
+
 ## Repository map
 
 - `app/page.tsx`: authenticated garage dashboard

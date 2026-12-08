@@ -1,0 +1,132 @@
+# Digital Glovebox product roadmap
+
+**Your vehicles. Your history. Your personal service advisor.**
+
+Digital Glovebox is evolving from a maintenance tracker into an intelligent vehicle ownership assistant. It simplifies maintenance, preserves vehicle history, anticipates upcoming needs, and helps owners and drivers make informed decisions through natural conversation, intelligent capture, and proactive reminders.
+
+Our north star is an assistant that helps people maintain their vehicles and reduces the work of maintaining the software itself. The current data and authorization architecture is the foundation for that work. Each capability adds a useful way to capture, use, or act on information the garage already keeps.
+
+This is a living strategy and prioritized backlog. [README.md](README.md) describes current functionality, architecture, and development procedures. [AGENTS.md](AGENTS.md) governs development and security. Implementation, automation, and database changes require their own approvals. Phase numbers group capabilities and carry no delivery dates or commitments.
+
+## Product principles
+
+| Principle | Practical implication |
+| --- | --- |
+| Extend the current foundation | Build incrementally on shared garages, vehicle records, maintenance, and private documents. Preserve the value of existing data and workflows. |
+| Make AI a primary interaction option | Develop conversation and intelligent capture alongside traditional forms and dashboards. Keep essential workflows usable without AI. |
+| Keep people in control | Let AI prepare additions, updates, and deletions for explicit user authorization. |
+| Capture once, use many times | Reuse a confirmed reading, invoice, or conversation across related workflows, preserving its source and avoiding duplicate records or charges. |
+| Remember vehicle context | Recall the relevant vehicle, modifications, preferences, and service history so users can build on what they have already entered. |
+| Keep structured records authoritative | Persist confirmed facts and preferences in application records. Conversation can provide context and provenance. |
+| Make reminders useful | Give the right recipient actionable information and control over timing, frequency, and channel. |
+| Design for authorization | Apply the same authenticated garage and vehicle boundaries to forms, capture, and AI-assisted actions. |
+| Deliver value incrementally | Release independently useful workflows and bring capabilities forward when they complete a valuable end-to-end experience. |
+| Reduce administrative effort | Prioritize work by the time, repeated entry, and decisions it saves owners and drivers. |
+
+## Conceptual target architecture
+
+| Layer | Responsibilities |
+| --- | --- |
+| Interaction | Traditional forms and dashboards, intelligent photo and document capture, conversational AI, and eventual voice interaction. |
+| Application and intelligence services | Document understanding, vehicle-specific context retrieval, maintenance history and recommendations, recurring service rules, reminder scheduling, and narrowly scoped record operations. |
+| Authorization and confirmation | Authenticated user context, garage membership, vehicle scope, owner permissions, server-side validation, and database RLS. Require explicit approval of AI-proposed changes, surface duplicates, enforce data integrity, and retain source attribution and auditability where appropriate. |
+| Persistent data | Existing garages, memberships, vehicles, maintenance, private documents, structured document reviews, and document-to-maintenance links. Future additions include mileage history, service preferences, structured expenses, vehicle profiles, driver assignments, and reminders. |
+
+Traditional UI and AI-assisted workflows follow the same application rules and authorization boundaries. AI must never receive unrestricted database access, bypass RLS, or execute arbitrary SQL. The target layers describe responsibilities for future designs.
+
+## Strategic capability phases
+
+### Phase 1 — Digital glovebox foundation · implemented
+
+- Multi-user garages, vehicle management, and open and completed maintenance, with historical service dates, service mileage, and provider or self-performed tracking.
+- Private vehicle document storage, AI document analysis, human-reviewed structured information, and protected re-analysis.
+- Document-to-maintenance linking and selective application of reviewed invoice details.
+- Owner-only maintenance deletion and duplicate-submission protection.
+- Responsive desktop and mobile interface with System, Light, and Dark themes.
+
+### Phase 2 — Development foundation · implemented
+
+- Dependency security remediation and a clean lint and production build baseline.
+- Reproducible local Supabase initialization, repeatable replay of all seven migrations and local reset, and verified Windows network isolation.
+- Safe local launcher, explicit hosted development selection, and opt-in local AI.
+- Synthetic garages and fixtures, behavioral authorization tests for owners, members, anonymous users, and unrelated garages, and a standardized Node.js development version.
+
+Automated regression testing, macOS validation where needed, and deliberate LAN and mobile development access remain future work.
+
+### Phase 3 — Intelligent maintenance records · near term
+
+- Optional structured service expenses, better application of reviewed invoice details, and explicit creation of completed maintenance from reviewed invoices.
+- Initial manual document reviews without AI, a current odometer reading backed by historical mileage observations, and improved service and warranty history.
+- Vehicle-specific recurring maintenance preferences, preferred parts and fluids, and mileage-based or time-based intervals.
+- Digital service stickers that display the next service target.
+
+### Phase 4 — Intelligent capture · planned
+
+- A universal camera capture entry point with automatic recognition of the information type.
+- Recognition of odometer readings, inspection sticker expiration, license plates, registration state and visible expiration, and oil change stickers.
+- Invoice and receipt understanding and capture of dashboard warning indicators.
+- Proposed vehicle and maintenance updates, user-confirmed matching of documents to existing maintenance, and preserved sources. Ask users to resolve ambiguous or uncertain values.
+
+### Phase 5 — Conversational AI assistant · planned
+
+- Garage-aware conversations with vehicle-specific context and preferences, including search of service history and supporting documents.
+- Conversational maintenance entry and vehicle updates, plus diagnostic discussions informed by recorded history.
+- Multiple related actions from one request, presented for grouped confirmation.
+- Persistent conversation history where useful, with recorded facts, user preferences, and AI inferences clearly identified.
+
+### Phase 6 — Proactive vehicle ownership · planned
+
+- Vehicle driver assignments, configurable reminder recipients, and email and push notifications.
+- Inspection, registration, and warranty expiration reminders, plus mileage-based and time-based service reminders.
+- Maintenance forecasts, requests for updated odometer readings, and garage health briefings.
+- Road trip and track preparation and ownership cost reporting.
+
+Mileage-based reminders use the latest known odometer observation and its age. Stale observations can prompt a request for a fresh reading. Describe mileage as continuously tracked only when a supported integration supplies continuous data.
+
+### Phase 7 — Extended integrations · exploratory
+
+- Potential direct ChatGPT integration, subject to available integration mechanisms, and calendar integration.
+- OBD-II diagnostic data imports and automatic mileage collection where supported.
+- Exportable service history and ownership transfer records.
+
+## First end-to-end AI milestone — intelligent oil change
+
+In this fictitious example, the owner photographs the odometer after an oil change at **165,760 miles** and tells the assistant the service is complete.
+
+1. Identify the vehicle within the authorized garage and extract the odometer reading. Ask for clarification if the vehicle or reading is uncertain.
+2. Retrieve prior oil changes and established oil, filter, and interval preferences. Present prior service details and preferences as suggestions for confirmation. Keep unknown details unset until the owner supplies or confirms them.
+3. Prepare a completed maintenance record, a separate odometer observation, and optional structured expenses if supplied. Surface possible duplicates.
+4. Use the owner’s confirmed **5,000-mile** interval to calculate the next service target. Present all proposed record changes together so the owner can review, correct, and confirm them.
+5. Persist only the approved changes through authorized application operations. Display a digital service sticker showing the next oil change at **170,760 miles**. As reminder delivery becomes available, notify the appropriate driver as service approaches, using the latest available mileage and its age.
+
+The **odometer observation** records a reading and when it was observed. The **completed service record** preserves what happened and when. The **recurring service rule** holds the confirmed interval and preferences. The **generated reminder** is a derived follow-up based on that rule, service history, and available observations.
+
+## Human confirmation and AI authority
+
+- Invoice analysis produces a proposal. A conversational request to record service prepares a reviewable action.
+- AI must never silently create, update, delete, or overwrite records. A person can confirm a coherent group of related changes together. The application validates scope and permissions for every resulting operation.
+- Ask for clarification when vehicle identity or extracted information is uncertain. Show possible duplicates for review before inserting or removing records.
+- Confirmed structured service rules can drive deterministic reminder calculations. Any future configurable automation requires separate evaluation and approval.
+
+## Provisional near-term priorities
+
+This sequence is subject to product owner review. Each manual workflow should deliver value independently before conversational automation builds on it.
+
+1. **Structured maintenance service costs.** Keep the full total on the source invoice review. Make attribution explicit when the invoice spans multiple maintenance records, so the same total cannot silently become multiple service expenses.
+2. **Improve invoice-to-maintenance detail application.** Include explicit self-performed selection and make the proposed field changes clear.
+3. **Create completed maintenance directly from reviewed invoices.** Require an explicit action and keep the source invoice linked.
+4. **Create the first document review manually.** Provide a form for new documents that works without AI.
+5. **Vehicle odometer and mileage history.** Capture dated observations and expose the latest known reading.
+6. **Recurring maintenance preferences.** Record vehicle-specific intervals, preferred parts, and fluids.
+7. **Mileage-based reminders and digital service stickers.** Use approved rules and account for aging mileage observations.
+8. **AI odometer photo capture.** Propose a reading for review, retaining its source.
+9. **Conversational maintenance entry.** Present related record changes together for explicit confirmation.
+
+## Future backlog and decisions
+
+- **Membership and onboarding.** Add garage invitations and improve membership management. Before wider access, re-enable email verification and support both instant-session and confirmation-required signup flows. Email verification establishes control of an address. Evaluate separate abuse controls, including invite-only or approved-email beta access, invite codes, bot or CAPTCHA protection, signup rate limits, account and garage resource limits, and abuse monitoring. Preserve garage isolation and keep onboarding simple. Revisit site-wide administration only when usage demonstrates a need.
+- **AI reliability and costs.** Evaluate usage limits and spending controls. Improve analysis retries, durable processing status, and operational monitoring. Extend analysis to HEIC/HEIF, which the app currently accepts for storage.
+- **Document usability and access.** Make saved reviews compact or collapsible, and evaluate authenticated document serving as a possible security enhancement to the current short-lived signed URL workflow.
+- **Development coverage.** Add automated regression tests, validate macOS where needed, and design a deliberate mobile and LAN workflow.
+
+Open design decisions include allocating invoice totals and handling partial expense attribution, correcting or superseding odometer observations without losing history, handling an incomplete or conflicting group of proposed changes, choosing reminder freshness thresholds and delivery preferences, and setting AI usage limits. Integration choices and any configurable automation remain subject to separate review.
