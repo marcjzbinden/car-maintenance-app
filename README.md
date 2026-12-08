@@ -37,68 +37,50 @@ Maintenance records support historical completion dates, service mileage, and ei
 Install:
 
 - Git
-- Node.js and npm
-- Access to the project's Supabase configuration
+- Node.js 24.19.0 and npm for the development workflow
+- Docker Desktop or a compatible local Docker engine for local Supabase
 
-The repository does not currently pin a Node.js version. Use a currently supported Node.js version compatible with Next.js 16, and record the chosen version here if the project standardizes one.
+Use the version recorded in [`.node-version`](.node-version) in your local Node version manager or installer. Verify it with `node --version`. npm 11.17.0 was verified with this setup. The package manifest leaves runtime selection to the existing Vercel project settings.
 
-Development currently requires an existing Supabase backend with the expected schema, policies, RPCs, and private document bucket. A reproducible local backend setup remains on the roadmap.
+The development launcher uses the existing local Supabase stack. The app and stack have separate startup commands.
 
 ## Development setup
 
 ### Windows
 
-In PowerShell:
-
-```powershell
-git clone <repository-url>
-Set-Location car-maintenance-app
-npm ci
-Copy-Item .env.local.example .env.local
-npm run dev
-```
-
-If PowerShell blocks `npm.ps1`, run:
-
-```powershell
-Set-ExecutionPolicy -Scope CurrentUser -ExecutionPolicy RemoteSigned
-```
-
-Then close and reopen PowerShell before retrying the npm command.
+Use PowerShell from the normal checkout for the app. On first setup, install the locked dependencies with `npm ci` and copy `.env.glovebox.local.example` to `.env.glovebox.local` if the profile is missing. If PowerShell blocks `npm.ps1`, use `npm.cmd` with the same arguments. Follow [the local startup procedure](#start-and-stop-the-local-environment) before filling in the local publishable key.
 
 ### macOS
 
-In Terminal:
-
-```bash
-git clone <repository-url>
-cd car-maintenance-app
-npm ci
-cp .env.local.example .env.local
-npm run dev
-```
+Use `npm ci` on first setup and `cp .env.glovebox.local.example .env.glovebox.local` if the profile is missing. Use an unlinked local stack, verify loopback-only host listeners, and fill in the local publishable key before launching. The Windows Docker Desktop procedure below is the verified stack setup for this project.
 
 ## Environment variables
 
-Copy `.env.local.example` to `.env.local`, then supply the project-specific values:
+For local development, use the ignored `.env.glovebox.local` profile:
 
 ```dotenv
-NEXT_PUBLIC_SUPABASE_URL=
+NEXT_PUBLIC_SUPABASE_URL=http://127.0.0.1:54321
 NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=
 OPENAI_API_KEY=
 ```
 
-Obtain the Supabase values from the project's Supabase configuration. `OPENAI_API_KEY` is used only by the server-side document-analysis route and must never be prefixed with `NEXT_PUBLIC_`. Never commit `.env.local` or expose a Supabase service-role key through a `NEXT_PUBLIC_*` variable.
+Once the existing stack is safely running, use the repository Supabase CLI to run `supabase status` from the unlinked stack checkout in a private terminal. Enter only the **Publishable** key (or legacy **anon** key) in the local profile. The status output also contains secrets. Keep it out of shared logs, and keep secret and service-role keys out of browser variables.
+
+The launcher explicitly sets the application variables before Next.js loads dotenv files, preserving the existing `.env.local`. Keep populated profiles and environment files out of Git. Vercel production uses its existing project settings.
 
 ## Running locally
 
-Start the development server:
+From the normal development checkout, with the isolated Supabase stack already running:
 
 ```bash
 npm run dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000).
+Open [the local login page](http://127.0.0.1:3001/login) and check for **Local development**. Use the accounts and private credential procedure in the [synthetic fixture checklist](docs/testing/local-supabase/fixture-checklist.md). The launcher checks Auth readiness at `http://127.0.0.1:54321` before starting Next.js and exits if the local profile, key, or gateway fails validation. It has no database administration commands.
+
+AI is off by default. To test it deliberately, stop Next.js with Ctrl+C, add a development `OPENAI_API_KEY` to the ignored `.env.glovebox.local` profile, and run `npm run dev -- --ai`. Use synthetic documents. The server-side analysis route sends authorized document content to OpenAI. To return to the AI-disabled workflow, stop Next.js and run `npm run dev`.
+
+For deliberate hosted development, copy `.env.glovebox.hosted.example` to `.env.glovebox.hosted` if the profile is missing. Set `GLOVEBOX_EXPECTED_HOSTED_ORIGIN` and `NEXT_PUBLIC_SUPABASE_URL` to the exact approved HTTPS project origin without a trailing slash, and use that project's publishable key. Stop the local Next.js process and run `npm run dev:hosted`. Check for the **Hosted development — real data** banner before using the app. Prefer a non-production project. Hosted mode also requires `-- --ai` and a key in its own profile to enable AI.
 
 Other commands:
 
@@ -120,7 +102,63 @@ The browser communicates directly with Supabase for authentication and applicati
 
 The application uses `garages`, `garage_members`, `profiles`, `vehicles`, `maintenance_items`, `ideas`, `vehicle_documents`, `vehicle_document_reviews`, and `maintenance_item_documents`. The `ensure_user_setup` RPC resolves the active garage and repairs missing initial setup. Role management uses `set_garage_member_role`, and the vehicle page uses `is_garage_owner` to decide whether to offer owner actions.
 
-The public schema snapshot is in `supabase/baseline/`, incremental migrations are in `supabase/migrations/`, and generated types are in `lib/database.types.ts`. The snapshot sits outside the migration directory, and the CLI config references an untracked `seed.sql`. The full clean-start sequence still needs to be documented and verified.
+The historical public schema snapshot is in `supabase/baseline/`, and generated types are in `lib/database.types.ts`. The first file in `supabase/migrations/` reconstructs that snapshot in a fresh, initialized local Supabase PostgreSQL 17 database. The six incremental migrations follow in timestamp order. All seven migrations were verified on a fresh local stack and again with an explicitly local reset. The generated public schema matched the checked-in types.
+
+The stack uses Docker project ID `digital-glovebox-local` and API port `54321`. Seeding and optional analytics are disabled. Use an unlinked checkout with local-only configuration and synthetic test data.
+
+### Start and stop the local environment
+
+Open Docker Desktop and wait for its Linux engine to be ready. On Windows, verify the default port-binding behavior is **Localhost**. The dedicated `digital-glovebox-loopback` bridge alone did not restrict the Windows listeners. With the Docker Desktop setting in place, API, PostgreSQL, Studio, and mail capture were verified on both `127.0.0.1` and `::1`.
+
+Use a dedicated PowerShell session. From the normal checkout, enter the existing detached, unlinked replay worktree and select the local engine.
+
+```powershell
+Set-Location -LiteralPath '..\digital-glovebox-local-replay'
+Get-ChildItem Env: | Where-Object {
+  $_.Name -match '^(SUPABASE_|NEXT_PUBLIC_SUPABASE_|OPENAI_|PG|POSTGRES_|DOCKER_)' -or
+  $_.Name -in @('DATABASE_URL', 'DIRECT_URL', 'DB_URL')
+} | ForEach-Object { Remove-Item -LiteralPath "Env:$($_.Name)" }
+$env:DOCKER_HOST = 'npipe:////./pipe/dockerDesktopLinuxEngine'
+$engine = docker version --format '{{.Server.Os}}'
+if ($LASTEXITCODE -ne 0 -or $engine -ne 'linux') { throw 'Local Docker Desktop Linux engine unavailable' }
+docker ps --filter 'label=com.supabase.cli.project=digital-glovebox-local'
+```
+
+If the stack is stopped, start the existing project in that shell. Startup output contains local credentials, so use a private terminal.
+
+```powershell
+.\node_modules\.bin\supabase.cmd start --network-id digital-glovebox-loopback --exclude logflare,vector
+```
+
+Check the Docker publications and actual Windows listeners, including when reusing a running stack.
+
+```powershell
+docker port supabase_kong_digital-glovebox-local
+docker port supabase_db_digital-glovebox-local
+docker port supabase_studio_digital-glovebox-local
+docker port supabase_inbucket_digital-glovebox-local
+Get-NetTCPConnection -State Listen -LocalPort 54321,54322,54323,54324 |
+  Sort-Object LocalPort, LocalAddress |
+  Select-Object LocalPort, LocalAddress
+```
+
+Require `127.0.0.1` and `::1` on all four ports. If any binding is missing or exposes a non-loopback address, stop the stack with the command below and investigate before starting the app. Once the bindings pass, run `npm run dev` from the normal checkout in a separate terminal and sign in with a synthetic account.
+
+At the end of the day, stop Next.js with Ctrl+C in the app terminal. To stop Supabase, use the same replay worktree and verified Docker Desktop Linux engine.
+
+```powershell
+.\node_modules\.bin\supabase.cmd stop --project-id digital-glovebox-local
+```
+
+This preserves the database and Storage volumes. Omit `--no-backup` and keep the same project ID, ports, and Docker bridge on the next startup. To resume, open Docker Desktop, repeat the engine and listener checks, and start the app again.
+
+### Keep the replay worktree synchronized
+
+Keep the source checkout as the place to review configuration and migrations. Before any approved database operation, compare `supabase/config.toml` and the migration filenames and contents in the source checkout with those in `digital-glovebox-local-replay`. From the source checkout, `git diff --no-index -- supabase/migrations ../digital-glovebox-local-replay/supabase/migrations` shows the file differences. Use the same command with the two `supabase/config.toml` paths to compare configuration.
+
+Copy only the explicitly reviewed new migration files and any approved local configuration changes to the matching paths in the replay worktree. Recheck the diff and keep the worktree unlinked. Keep the baseline and historical migrations unchanged. Leave environment profiles and Supabase project-link metadata in their original checkouts. Synchronizing files is separate from applying migrations, which requires approval. Retain the existing replay worktree and Docker volumes for local database operations.
+
+Do not apply the baseline to the existing hosted database, which already contains the baseline schema. Historical production migrations were applied through the SQL Editor. Any future reconciliation of hosted CLI migration history requires separate review and approval.
 
 Before changing schema, SQL, RPCs, RLS policies, or production data, explain the proposed change and obtain explicit approval. Provide SQL separately for review before running it.
 
@@ -169,28 +207,23 @@ Run `npm run build` locally before intentionally pushing a production change.
 
 ## Returning to the project later
 
-1. Read `README.md` and `AGENTS.md`.
-2. Run `git status`, switch to `main`, and run `git pull` before changing anything.
-3. Review recent commits to recall the current state.
-4. Confirm `.env.local` exists without displaying or sharing its values.
-5. Check the Supabase project status before troubleshooting application code; Supabase may pause the project after prolonged inactivity.
-6. Run `npm ci` if dependencies may have changed.
-7. Start the app with `npm run dev`.
-8. Verify sign-in, garage access, and the affected route.
-9. Run lint and a production build before shipping.
-10. Review Supabase and Vercel settings before any backend or deployment action.
+1. Read `README.md` and `AGENTS.md`. Use `git status` and recent commits to identify the branch and preserve any work in progress.
+2. Verify the local Node version and run `npm ci` if dependencies have changed.
+3. Follow [the local startup procedure](#start-and-stop-the-local-environment) and use the ignored local profile.
+4. Verify synthetic sign-in, garage access, and the affected route. Run lint and a production build before release.
+5. Obtain explicit approval before changing hosted Supabase, merging, pushing, or deploying.
 
 ## Vehicle documents and AI review
 
 Originals are saved to private Supabase Storage. Authorized users open or download them using short-lived signed URLs. The server-side `POST /api/documents/analyze` route validates the user's session, reads the authorized file, and asks OpenAI for a structured proposal. Analysis supports PDF, JPEG, PNG, and WebP.
 
-Users can compare the original with proposed fields such as expiration date, service date, mileage, provider, completed work, recommendations, and invoice total. Users can also enter a review manually. A review is editable and persists when the user explicitly saves it. Re-analysis preserves the saved review and any open draft, presenting the new result separately. Replacing unsaved edits with that proposal requires confirmation.
+The initial review starts from an AI-generated proposal. Users compare it with the original, correct fields such as expiration date, service date, mileage, provider, completed work, recommendations, and total, then explicitly save the review. Users can edit saved reviews. Re-analysis presents the new proposal separately and preserves the saved review and any open draft. Replacing unsaved edits requires confirmation.
 
 Users can link a saved repair-invoice review to existing maintenance on the same vehicle and explicitly apply selected date, mileage, and provider fields during or after linking. AI output remains a proposal. Maintenance creation and synchronization always require a separate user action.
 
 ## Development roadmap
 
-- Make local Supabase reproducible with a verified snapshot and migration sequence, seed handling, generated types, and garage-isolation checks.
+- Add a blank manual review form for newly uploaded documents so users can complete the entire review workflow without AI. Initial review creation in the app currently requires an AI proposal.
 - Add optional structured service cost to maintenance records. Invoice totals are currently stored on document reviews.
 - Improve field-by-field application of reviewed invoices to existing maintenance and support explicit creation of a completed record with its source invoice linked.
 - Suggest possible maintenance matches with AI and require users to confirm each match.
@@ -216,7 +249,6 @@ This is future work and is not implemented yet.
 
 ## Known project gaps
 
-- No pinned Node.js version
-- No verified clean-start Supabase workflow
+- iPhone and LAN testing need a separately reviewed access strategy
 - No automated tests
 - No centralized server-side authentication guard

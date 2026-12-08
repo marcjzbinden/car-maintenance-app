@@ -35,14 +35,15 @@ The application is garage-scoped. Users access vehicles, maintenance items, docu
 - `supabase/baseline/` and `supabase/migrations/`: public schema snapshot and incremental migrations
 - `public/`: static assets
 
-The project currently has no middleware or automated test suite. A clean-start local Supabase workflow remains to be verified.
+The project currently has no middleware or automated test suite. Local migration replay and Windows loopback-only Supabase access are verified with Docker Desktop's Localhost default.
 
 ## Commands
 
-Use npm because `package-lock.json` is authoritative.
+Use npm because `package-lock.json` is authoritative. Use the local Node version in `.node-version`. npm 11.17.0 was verified with that version.
 
 - Install: `npm ci`
-- Develop: `npm run dev`
+- Develop against an already running local stack: `npm run dev`
+- Explicit hosted development: `npm run dev:hosted`
 - Lint: `npm run lint`
 - Production build: `npm run build`
 - Start production build: `npm run start`
@@ -59,6 +60,8 @@ The browser client requires:
 - `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`
 
 Document analysis requires the server-only `OPENAI_API_KEY`. Keep it out of browser code and `NEXT_PUBLIC_*` variables.
+
+The development launcher reads ignored local and hosted profiles, supplies the app's environment to the Next.js child process, and defaults to local Supabase. AI requires an explicit `--ai` option and a development key. Keep the existing `.env.local` separate from these profiles.
 
 Never print, commit, copy, or expose values from `.env.local` or other `.env*` files.
 
@@ -97,6 +100,8 @@ Before changing queries or mutations:
 7. If a task depends on unknown database behavior, state the assumption and ask for the schema or Supabase migration source.
 
 Any schema or RLS change should be represented by a reviewed migration rather than described only as a dashboard operation.
+
+The seven migrations were verified on fresh local PostgreSQL 17 and on an explicitly local reset. The baseline is for reconstructing a fresh local database. Never apply it to the existing hosted database. Manage `digital-glovebox-local` from the unlinked replay worktree with the local Docker engine, verify actual port bindings, and preserve its named data volumes when stopping it. Follow the README procedure for synchronizing reviewed files. The app launcher has no database administration role.
 
 Do not execute or propose executing schema changes, RLS or Storage policy changes, SQL, RPC changes, or destructive database operations without first explaining the change and receiving explicit user approval. Provide SQL separately for review before it is run.
 
@@ -188,6 +193,8 @@ Avoid destructive mutations without confirmation in the UI. Deletes must remain 
 
 There is no automated test suite yet.
 
+The [local fixture checklist](docs/testing/local-supabase/fixture-checklist.md) records the verified owner, member, anonymous, and cross-garage checks. Use synthetic data and keep fixture passwords private. A membership fixture SQL statement requires separate approval for the exact statement and verified local target.
+
 For changes:
 
 - Exercise affected routes manually.
@@ -223,3 +230,13 @@ Update `README.md` when changing:
 - important architectural conventions
 
 Never place real credentials, project URLs intended to remain private, or user data in documentation.
+
+<!-- BEGIN:nextjs-agent-rules -->
+
+## This is NOT the Next.js you know
+
+This version has breaking changes — APIs, conventions, and file structure may all differ from your training data. Read the relevant guide in `node_modules/next/dist/docs/` (resolved from this file's directory; in monorepos the `next` package may not be visible from the repo root) before writing any code. Heed deprecation notices.
+
+This block is written and re-added by `next dev` — verify at `node_modules/next/dist/server/lib/generate-agent-files.js`. Removing it from a diff only re-creates the uncommitted change; committing it with your work keeps the tree clean.
+
+<!-- END:nextjs-agent-rules -->

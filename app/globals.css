@@ -124,6 +124,21 @@
   --font-mono: var(--font-geist-mono);
 }
 
+.dev-environment {
+  margin: 0;
+  padding: var(--space-1) var(--page-gutter);
+  text-align: center;
+  background: var(--color-info-surface);
+  color: var(--color-info-text);
+  font-size: var(--font-size-xs);
+}
+
+.dev-environment[data-mode="hosted"] {
+  background: var(--color-warning-surface);
+  color: var(--color-warning-text);
+  font-weight: 600;
+}
+
 * {
   box-sizing: border-box;
 }

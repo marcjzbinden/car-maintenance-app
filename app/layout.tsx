@@ -44,6 +44,8 @@ export default function RootLayout({
 }: Readonly<{
   children: React.ReactNode;
 }>) {
+  const devMode = process.env.NODE_ENV === "development" ? process.env.GLOVEBOX_DEV_MODE : undefined;
+
   return (
     <html lang="en" suppressHydrationWarning>
       <head>
@@ -53,6 +55,11 @@ export default function RootLayout({
         className={`${geistSans.variable} ${geistMono.variable} antialiased`}
       >
         <ThemeSync />
+        {devMode === "local" || devMode === "hosted" ? (
+          <p className="dev-environment" data-mode={devMode}>
+            {devMode === "hosted" ? "Hosted development — real data" : "Local development"}
+          </p>
+        ) : null}
         {children}
       </body>
     </html>
