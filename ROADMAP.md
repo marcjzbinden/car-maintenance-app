@@ -16,6 +16,7 @@ This is a living strategy and prioritized backlog. [README.md](README.md) descri
 | Make AI a primary interaction option | Develop conversation and intelligent capture alongside traditional forms and dashboards. Keep essential workflows usable without AI. |
 | Keep people in control | Let AI prepare additions, updates, and deletions for explicit user authorization. |
 | Capture once, use many times | Reuse a confirmed reading, invoice, or conversation across related workflows, preserving its source and avoiding duplicate records or charges. |
+| Make the common case effortless and the complex case possible | Use confirmed information to fill the usual fields and surface extra decisions only when needed. |
 | Remember vehicle context | Recall the relevant vehicle, modifications, preferences, and service history so users can build on what they have already entered. |
 | Keep structured records authoritative | Persist confirmed facts and preferences in application records. Conversation can provide context and provenance. |
 | Make reminders useful | Give the right recipient actionable information and control over timing, frequency, and channel. |
@@ -55,7 +56,7 @@ Automated regression testing, macOS validation where needed, and deliberate LAN 
 
 ### Phase 3 — Intelligent maintenance records · near term
 
-- Optional structured service expenses, better application of reviewed invoice details, and explicit creation of completed maintenance from reviewed invoices.
+- Optional structured service expenses and shared application of reviewed invoice details are implemented locally and pending production release. Explicit creation of completed maintenance from reviewed invoices remains planned.
 - Initial manual document reviews without AI, a current odometer reading backed by historical mileage observations, and improved service and warranty history.
 - Vehicle-specific recurring maintenance preferences, preferred parts and fluids, and mileage-based or time-based intervals.
 - Digital service stickers that display the next service target.
@@ -112,8 +113,8 @@ The **odometer observation** records a reading and when it was observed. The **c
 
 This sequence is subject to product owner review. Each manual workflow should deliver value independently before conversational automation builds on it.
 
-1. **Structured maintenance service costs.** Keep the full total on the source invoice review. Make attribution explicit when the invoice spans multiple maintenance records, so the same total cannot silently become multiple service expenses.
-2. **Improve invoice-to-maintenance detail application.** Include explicit self-performed selection and make the proposed field changes clear.
+1. **Structured maintenance service costs · implemented locally.** Completed maintenance can record an optional USD cost. Invoice totals stay on the source review. Future allocation must make attribution explicit so the same total cannot silently become multiple service expenses.
+2. **Improve invoice-to-maintenance detail application · implemented locally.** Maintenance forms fill editable fields in one action with Undo. Shared invoice costs require a separate choice. Document actions support selective application.
 3. **Create completed maintenance directly from reviewed invoices.** Require an explicit action and keep the source invoice linked.
 4. **Create the first document review manually.** Provide a form for new documents that works without AI.
 5. **Vehicle odometer and mileage history.** Capture dated observations and expose the latest known reading.

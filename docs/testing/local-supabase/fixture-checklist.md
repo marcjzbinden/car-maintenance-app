@@ -14,7 +14,7 @@ Garage A and Garage B are labels for two independent garages. The app can displa
 
 Generate a different synthetic password for each account and keep it in a private password manager labeled for the loopback environment. Sign into the [local app](http://127.0.0.1:3001/login) from separate browser profiles. Keep credentials, access tokens, and populated environment files out of Git, command history, and screenshots.
 
-For an existing fixture with a lost password, verify the engine, project ID, loopback bindings, and synthetic email in [local Studio Auth](http://127.0.0.1:54323). Obtain the account's current Auth user ID. In a trusted private local process, use the Supabase Auth admin `updateUserById(userId, { password })` operation against `http://127.0.0.1:54321` and save the new password in the password manager. Use only the local service-role credential from the private CLI status output for this one administrative operation. Do not place that credential in a browser, a saved script, or an environment profile. This preserves the existing account ID and relationships. The app login page offers sign-in and signup.
+For an existing fixture with a lost password, verify the engine, project ID, loopback bindings, and synthetic email in [local Studio Auth](http://127.0.0.1:34323). Obtain the account's current Auth user ID. In a trusted private local process, use the Supabase Auth admin `updateUserById(userId, { password })` operation against `http://127.0.0.1:34321` and save the new password in the password manager. Use only the local service-role credential from the private CLI status output for this one administrative operation. Do not place that credential in a browser, a saved script, or an environment profile. This preserves the existing account ID and relationships. The app login page offers sign-in and signup.
 
 ## Recreate the dataset
 
@@ -44,7 +44,7 @@ Submit the exact resulting SQL and target for explicit approval before execution
 
 ### Initial saved review with AI disabled
 
-Use Owner A's ordinary authenticated session to send `POST http://127.0.0.1:54321/rest/v1/vehicle_document_reviews`. Set `apikey` to the local publishable or anon key, `Authorization` to the current Owner A bearer token, `Content-Type` to `application/json`, and `Prefer` to `return=representation`. Supply the headers privately in a trusted local client. Use the document ID for the newly uploaded invoice in Owner A's authenticated vehicle document request.
+Use Owner A's ordinary authenticated session to send `POST http://127.0.0.1:34321/rest/v1/vehicle_document_reviews`. Set `apikey` to the local publishable or anon key, `Authorization` to the current Owner A bearer token, `Content-Type` to `application/json`, and `Prefer` to `return=representation`. Supply the headers privately in a trusted local client. Use the document ID for the newly uploaded invoice in Owner A's authenticated vehicle document request.
 
 ```json
 {

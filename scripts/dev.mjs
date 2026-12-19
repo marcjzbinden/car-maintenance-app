@@ -5,7 +5,7 @@ import { createRequire } from "node:module";
 import { isIP } from "node:net";
 import { parseEnv } from "node:util";
 
-const localGateway = "http://127.0.0.1:54321";
+const localGateway = "http://127.0.0.1:34321";
 const appHost = "127.0.0.1";
 const appPort = "3001";
 const require = createRequire(import.meta.url);

@@ -3,6 +3,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { Button, Card, StatusBadge } from "@/components/ui";
 import actionStyles from "@/components/documents/VehicleDocumentsSection.module.css";
+import { serviceCostFormat } from "@/lib/maintenanceInvoiceDetails";
 import styles from "./MaintenanceItemCard.module.css";
 
 export type MaintenanceDisplayStatus =
@@ -24,6 +25,7 @@ type MaintenanceItemCardProps = {
   dueDate: string | null;
   completedAt: string | null;
   serviceMileage: number | null;
+  serviceCost: number | null;
   serviceProvider: string | null;
   selfPerformed: boolean;
   notes: string | null;
@@ -81,6 +83,7 @@ export function MaintenanceItemCard({
   dueDate,
   completedAt,
   serviceMileage,
+  serviceCost,
   serviceProvider,
   selfPerformed,
   notes,
@@ -134,6 +137,7 @@ export function MaintenanceItemCard({
               Completed {formatCompletedDate(completedAt)}
               {serviceMileage !== null ? ` · ${formatMileage(serviceMileage)} mi` : ""}
               {performer ? ` · ${performer}` : ""}
+              {serviceCost !== null ? ` · ${serviceCostFormat.format(serviceCost)}` : ""}
             </p>
           ) : null}
 

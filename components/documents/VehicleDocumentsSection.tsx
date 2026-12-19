@@ -2,7 +2,6 @@
 
 import {
   type FormEvent,
-  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -18,6 +17,8 @@ import {
   type DocumentReviewValues,
 } from "@/lib/documentAnalysis";
 import { supabase } from "@/lib/supabaseClient";
+import type { MaintenanceInvoiceItem } from "@/lib/maintenanceInvoiceDetails";
+import type { useVehicleDocuments } from "@/lib/useVehicleDocuments";
 import { createUuidV4 } from "@/lib/uuid";
 import { createVehicleDocumentSignedUrl } from "@/lib/vehicleDocumentAccess";
 import {
@@ -32,19 +33,6 @@ type VehicleDocument = Tables<"vehicle_documents">;
 type VehicleDocumentInsert = TablesInsert<"vehicle_documents">;
 type VehicleDocumentReview = Tables<"vehicle_document_reviews">;
 type VehicleDocumentReviewInsert = TablesInsert<"vehicle_document_reviews">;
-type MaintenanceDocumentLink = Tables<"maintenance_item_documents">;
-type MaintenanceItem = Pick<
-  Tables<"maintenance_items">,
-  | "id"
-  | "vehicle_id"
-  | "title"
-  | "due_date"
-  | "completed_at"
-  | "service_mileage"
-  | "service_provider"
-  | "self_performed"
-  | "created_at"
->;
 type ReviewWritePayload = Omit<
   VehicleDocumentReviewInsert,
   "reviewed_at" | "reviewed_by"
@@ -60,7 +48,9 @@ type VehicleDocumentsSectionProps = {
   garageId: string;
   vehicleId: string;
   currentUserId: string;
-  maintenanceItems: MaintenanceItem[];
+  maintenanceItems: MaintenanceInvoiceItem[];
+  documentData: ReturnType<typeof useVehicleDocuments>;
+  isGarageOwner: boolean;
   onMaintenanceDataChange: () => Promise<void>;
 };
 
@@ -227,18 +217,12 @@ export function VehicleDocumentsSection({
   vehicleId,
   currentUserId,
   maintenanceItems,
+  documentData,
+  isGarageOwner,
   onMaintenanceDataChange,
 }: VehicleDocumentsSectionProps) {
-  const [documents, setDocuments] = useState<VehicleDocument[]>([]);
-  const [reviewsByDocumentId, setReviewsByDocumentId] = useState<
-    Record<string, VehicleDocumentReview>
-  >({});
-  const [maintenanceDocumentLinks, setMaintenanceDocumentLinks] = useState<
-    MaintenanceDocumentLink[]
-  >([]);
-  const [isGarageOwner, setIsGarageOwner] = useState(false);
-  const [isLoading, setIsLoading] = useState(true);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const { documents, reviewsByDocumentId, links: maintenanceDocumentLinks,
+    loadDocuments, removeDocument, storeReview, isLoading, loadError } = documentData;
   const [actionError, setActionError] = useState<string | null>(null);
   const [announcement, setAnnouncement] = useState("");
 
@@ -286,74 +270,6 @@ export function VehicleDocumentsSection({
     () => selectedFile !== null && !isUploading,
     [isUploading, selectedFile],
   );
-
-  const loadDocuments = useCallback(async () => {
-    const [documentResult, ownerResult] = await Promise.all([
-      supabase
-        .from("vehicle_documents")
-        .select("*")
-        .eq("garage_id", garageId)
-        .eq("vehicle_id", vehicleId)
-        .order("created_at", { ascending: false }),
-      supabase.rpc("is_garage_owner", { p_garage_id: garageId }),
-    ]);
-
-    if (documentResult.error) {
-      setLoadError(documentResult.error.message);
-      setIsLoading(false);
-      return;
-    }
-
-    const loadedDocuments = (documentResult.data ?? []) as VehicleDocument[];
-    let loadedReviews: VehicleDocumentReview[] = [];
-    let loadedLinks: MaintenanceDocumentLink[] = [];
-
-    if (loadedDocuments.length > 0) {
-      const documentIds = loadedDocuments.map((document) => document.id);
-      const [reviewResult, linkResult] = await Promise.all([
-        supabase
-          .from("vehicle_document_reviews")
-          .select("*")
-          .in("document_id", documentIds),
-        supabase
-          .from("maintenance_item_documents")
-          .select("*")
-          .eq("vehicle_id", vehicleId)
-          .in("document_id", documentIds),
-      ]);
-
-      if (reviewResult.error) {
-        setLoadError(`Document reviews could not be loaded. ${reviewResult.error.message}`);
-        setIsLoading(false);
-        return;
-      }
-
-      if (linkResult.error) {
-        setLoadError(`Maintenance links could not be loaded. ${linkResult.error.message}`);
-        setIsLoading(false);
-        return;
-      }
-
-      loadedReviews = (reviewResult.data ?? []) as VehicleDocumentReview[];
-      loadedLinks = (linkResult.data ?? []) as MaintenanceDocumentLink[];
-    }
-
-    setLoadError(null);
-    setDocuments(loadedDocuments);
-    setReviewsByDocumentId(
-      Object.fromEntries(
-        loadedReviews.map((review) => [review.document_id, review]),
-      ),
-    );
-    setMaintenanceDocumentLinks(loadedLinks);
-    setIsGarageOwner(ownerResult.error ? false : ownerResult.data === true);
-    setIsLoading(false);
-  }, [garageId, vehicleId]);
-
-  useEffect(() => {
-    const loadTimer = window.setTimeout(() => void loadDocuments(), 0);
-    return () => window.clearTimeout(loadTimer);
-  }, [loadDocuments]);
 
   useEffect(() => {
     if (!showUpload) return;
@@ -591,7 +507,7 @@ export function VehicleDocumentsSection({
       return;
     }
 
-    setDocuments((current) => current.filter((item) => item.id !== document.id));
+    removeDocument(document.id);
     setAnalysisByDocumentId((current) => {
       const next = { ...current };
       delete next[document.id];
@@ -602,14 +518,6 @@ export function VehicleDocumentsSection({
       delete next[document.id];
       return next;
     });
-    setReviewsByDocumentId((current) => {
-      const next = { ...current };
-      delete next[document.id];
-      return next;
-    });
-    setMaintenanceDocumentLinks((current) =>
-      current.filter((link) => link.document_id !== document.id),
-    );
     setDraftByDocumentId((current) => {
       const next = { ...current };
       delete next[document.id];
@@ -787,10 +695,7 @@ export function VehicleDocumentsSection({
       return;
     }
 
-    setReviewsByDocumentId((current) => ({
-      ...current,
-      [document.id]: savedReview as VehicleDocumentReview,
-    }));
+    storeReview(savedReview);
     clearReviewDraft(document.id);
     setAnalysisByDocumentId((current) => {
       const next = { ...current };
@@ -1039,8 +944,6 @@ export function VehicleDocumentsSection({
             size="sm"
             variant="secondary"
             onClick={() => {
-              setIsLoading(true);
-              setLoadError(null);
               void loadDocuments();
             }}
           >
@@ -1222,8 +1125,9 @@ export function VehicleDocumentsSection({
 
                     {savedReview?.document_type === "repair_invoice" ? (
                       <DocumentMaintenanceLinks
-                        documentId={document.id}
+                        garageId={garageId}
                         vehicleId={vehicleId}
+                        filename={document.filename}
                         review={savedReview}
                         maintenanceItems={maintenanceItems}
                         links={maintenanceDocumentLinks.filter(

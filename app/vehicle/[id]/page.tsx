@@ -14,6 +14,9 @@ import {
   type LinkedMaintenanceDocument,
   type MaintenanceDisplayStatus,
 } from "@/components/maintenance/MaintenanceItemCard";
+import {
+  InvoiceAutofillFeedback, MaintenanceInvoiceSummary, SharedMaintenanceInvoiceCost,
+} from "@/components/documents/MaintenanceInvoiceAssistance";
 import { VehicleDocumentsSection } from "@/components/documents/VehicleDocumentsSection";
 import { AppShell, Button, Card, PageHeader, StatusBadge } from "@/components/ui";
 import { resolveAuthenticatedGarage } from "@/lib/garageSetup";
@@ -23,6 +26,11 @@ import {
   getLocalDateInputValue,
 } from "@/lib/maintenanceDates";
 import { supabase } from "@/lib/supabaseClient";
+import {
+  MAX_POSTGRES_INTEGER, checkInvoiceEvidence, parseServiceCost, saveMaintenanceDetails,
+  type InvoiceEvidence, type InvoiceSource, type ServiceDetails, type ServiceDraft,
+} from "@/lib/maintenanceInvoiceDetails";
+import { useVehicleDocuments } from "@/lib/useVehicleDocuments";
 import { createVehicleDocumentSignedUrl } from "@/lib/vehicleDocumentAccess";
 import styles from "./vehicle-detail.module.css";
 
@@ -42,6 +50,7 @@ type MaintenanceRow = {
   title: string;
   due_date: string | null;
   completed_at: string | null;
+  service_cost: number | null;
   service_mileage: number | null;
   service_provider: string | null;
   self_performed: boolean;
@@ -75,8 +84,15 @@ const urgencyRank: Record<Exclude<MaintenanceDisplayStatus, "completed">, number
 };
 
 type AddMaintenanceMode = "open" | "completed";
-
-const MAX_POSTGRES_INTEGER = 2_147_483_647;
+type InvoiceDraftField = keyof ServiceDetails;
+type DraftInvoiceEvidence = Partial<Record<InvoiceDraftField, InvoiceEvidence>>;
+type InvoiceAutofillSnapshot = {
+  previous: ServiceDraft;
+  fields: InvoiceDraftField[];
+  evidence: DraftInvoiceEvidence;
+  dateIsDefault: boolean;
+  editingOpenPerformer: boolean;
+};
 
 function parseServiceMileage(value: string) {
   const normalized = value.trim();
@@ -99,6 +115,31 @@ function parseServiceMileage(value: string) {
 
 function getErrorMessage(error: unknown) {
   return error instanceof Error ? error.message : "Failed to load vehicle.";
+}
+
+function ServiceCostField({
+  value,
+  onChange,
+  disabled = false,
+}: {
+  value: string;
+  onChange: (value: string) => void;
+  disabled?: boolean;
+}) {
+  return (
+    <label className={styles.label}>
+      <span>
+        Service cost <span className={styles.optional}>(optional) · USD</span>
+      </span>
+      <input
+        inputMode="decimal"
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+        disabled={disabled}
+        className={styles.input}
+      />
+    </label>
+  );
 }
 
 type PerformerFieldsProps = {
@@ -161,8 +202,14 @@ export default function VehicleDetailPage() {
   const [vehicle, setVehicle] = useState<VehicleRow | null>(null);
   const [items, setItems] = useState<MaintenanceRow[]>([]);
   const [ownedGarageId, setOwnedGarageId] = useState<string | null>(null);
-  const [linkedDocumentsByMaintenanceId, setLinkedDocumentsByMaintenanceId] =
-    useState<Record<string, LinkedMaintenanceDocument[]>>({});
+  const documentData = useVehicleDocuments(vehicle?.id === vehicleId && userId ? vehicle.garage_id : null, vehicleId);
+  const [selectedInvoiceId, setSelectedInvoiceId] = useState("");
+  const [invoiceEvidence, setInvoiceEvidence] = useState<DraftInvoiceEvidence>({});
+  const [invoiceUndo, setInvoiceUndo] = useState<InvoiceAutofillSnapshot | null>(null);
+  const [invoiceNotice, setInvoiceNotice] = useState("");
+  const [invoiceConflict, setInvoiceConflict] = useState(false);
+  const [isEditingOpenPerformer, setIsEditingOpenPerformer] = useState(false);
+  const maintenanceSaveRef = useRef(false);
 
   const [showAddItem, setShowAddItem] = useState(false);
   const [title, setTitle] = useState("");
@@ -170,6 +217,7 @@ export default function VehicleDetailPage() {
   const [dueDate, setDueDate] = useState("");
   const [completionDate, setCompletionDate] = useState(getLocalDateInputValue);
   const [serviceMileage, setServiceMileage] = useState("");
+  const [serviceCost, setServiceCost] = useState("");
   const [serviceProvider, setServiceProvider] = useState("");
   const [selfPerformed, setSelfPerformed] = useState(false);
   const [notes, setNotes] = useState("");
@@ -186,6 +234,7 @@ export default function VehicleDetailPage() {
   const [editCompletionDate, setEditCompletionDate] = useState("");
   const [originalEditCompletionDate, setOriginalEditCompletionDate] = useState("");
   const [editServiceMileage, setEditServiceMileage] = useState("");
+  const [editServiceCost, setEditServiceCost] = useState("");
   const [editServiceProvider, setEditServiceProvider] = useState("");
   const [editSelfPerformed, setEditSelfPerformed] = useState(false);
   const [editNotes, setEditNotes] = useState("");
@@ -196,12 +245,14 @@ export default function VehicleDetailPage() {
 
   const [completingItem, setCompletingItem] = useState<MaintenanceRow | null>(null);
   const [completeDate, setCompleteDate] = useState("");
+  const [completeDateIsDefault, setCompleteDateIsDefault] = useState(true);
   const [completeMileage, setCompleteMileage] = useState("");
+  const [completeServiceCost, setCompleteServiceCost] = useState("");
   const [completeProvider, setCompleteProvider] = useState("");
   const [completeSelfPerformed, setCompleteSelfPerformed] = useState(false);
   const [isCompleting, setIsCompleting] = useState(false);
   const [completeError, setCompleteError] = useState<string | null>(null);
-  const completeDateInputRef = useRef<HTMLInputElement>(null);
+  const completeHeadingRef = useRef<HTMLHeadingElement>(null);
   const completeTriggerRef = useRef<HTMLButtonElement | null>(null);
   const maintenanceHistoryHeadingRef = useRef<HTMLHeadingElement>(null);
   const [deletingItem, setDeletingItem] = useState<MaintenanceRow | null>(null);
@@ -251,60 +302,12 @@ export default function VehicleDetailPage() {
     if (vErr) throw vErr;
     setVehicle(vData as VehicleRow);
 
-    const [maintenanceResult, linkResult] = await Promise.all([
-      supabase
-        .from("maintenance_items")
-        .select("*")
-        .eq("vehicle_id", vehicleId)
-        .order("created_at", { ascending: false }),
-      supabase
-        .from("maintenance_item_documents")
-        .select("document_id, maintenance_item_id, vehicle_id")
-        .eq("vehicle_id", vehicleId),
-    ]);
-
+    const maintenanceResult = await supabase.from("maintenance_items").select("*")
+      .eq("vehicle_id", vehicleId).eq("garage_id", vData.garage_id)
+      .order("created_at", { ascending: false });
     if (maintenanceResult.error) throw maintenanceResult.error;
-    if (linkResult.error) throw linkResult.error;
     setItems((maintenanceResult.data ?? []) as MaintenanceRow[]);
 
-    const links = linkResult.data ?? [];
-    const documentIds = Array.from(new Set(links.map((link) => link.document_id)));
-    let linkedDocuments: Array<{
-      id: string;
-      filename: string;
-      storage_path: string;
-    }> = [];
-
-    if (documentIds.length > 0) {
-      const { data: documentData, error: documentError } = await supabase
-        .from("vehicle_documents")
-        .select("id, filename, storage_path")
-        .eq("vehicle_id", vehicleId)
-        .in("id", documentIds);
-
-      if (documentError) throw documentError;
-      linkedDocuments = documentData ?? [];
-    }
-
-    const documentById = new Map(
-      linkedDocuments.map((document) => [document.id, document]),
-    );
-    const nextLinkedDocuments: Record<string, LinkedMaintenanceDocument[]> = {};
-
-    for (const link of links) {
-      const document = documentById.get(link.document_id);
-      if (!document) continue;
-
-      const current = nextLinkedDocuments[link.maintenance_item_id] ?? [];
-      current.push({
-        id: document.id,
-        filename: document.filename,
-        storagePath: document.storage_path,
-      });
-      nextLinkedDocuments[link.maintenance_item_id] = current;
-    }
-
-    setLinkedDocumentsByMaintenanceId(nextLinkedDocuments);
     return vData as VehicleRow;
   }
 
@@ -325,6 +328,164 @@ export default function VehicleDetailPage() {
     } else {
       window.location.assign(data.signedUrl);
     }
+  }
+
+  function getLinkedDocuments(itemId: string): LinkedMaintenanceDocument[] {
+    const ids = new Set(documentData.links.filter((link) => link.maintenance_item_id === itemId).map((link) => link.document_id));
+    return documentData.documents.filter((document) => ids.has(document.id)).map((document) => ({
+      id: document.id, filename: document.filename, storagePath: document.storage_path,
+    }));
+  }
+
+  function writeInvoiceDraft(
+    mode: "complete" | "edit", draft: ServiceDraft, fields: InvoiceDraftField[],
+    dateIsDefault: boolean, editingOpenPerformer: boolean,
+  ) {
+    const completing = mode === "complete";
+    const setDate = completing ? setCompleteDate : setEditCompletionDate;
+    const setMileage = completing ? setCompleteMileage : setEditServiceMileage;
+    const setProvider = completing ? setCompleteProvider : setEditServiceProvider;
+    const setSelf = completing ? setCompleteSelfPerformed : setEditSelfPerformed;
+    const setCost = completing ? setCompleteServiceCost : setEditServiceCost;
+    if (fields.includes("date")) {
+      setDate(draft.date);
+      if (completing) setCompleteDateIsDefault(dateIsDefault);
+    }
+    if (fields.includes("mileage")) setMileage(draft.mileage);
+    if (fields.includes("performer")) {
+      setProvider(draft.provider);
+      setSelf(draft.selfPerformed);
+      if (!completing && !editingItem?.completed_at) setIsEditingOpenPerformer(editingOpenPerformer);
+    }
+    if (fields.includes("cost")) setCost(draft.cost);
+  }
+
+  function applyInvoiceToDraft(
+    mode: "complete" | "edit", previous: ServiceDraft, details: ServiceDetails, source: InvoiceSource, shared: boolean,
+  ) {
+    const fields = Object.keys(details) as InvoiceDraftField[];
+    setInvoiceUndo({
+      previous, fields, evidence: invoiceEvidence,
+      dateIsDefault: completeDateIsDefault, editingOpenPerformer: isEditingOpenPerformer,
+    });
+    writeInvoiceDraft(mode, {
+      date: details.date ?? previous.date,
+      mileage: details.mileage === undefined ? previous.mileage : String(details.mileage),
+      provider: details.performer ? details.performer.provider ?? "" : previous.provider,
+      selfPerformed: details.performer?.selfPerformed ?? previous.selfPerformed,
+      cost: details.cost === undefined ? previous.cost : details.cost?.toFixed(2) ?? "",
+    }, fields, false, true);
+    setInvoiceEvidence((current) => {
+      const next = { ...current };
+      for (const field of fields) {
+        next[field] = {
+          document_id: source.review.document_id, reviewed_at: source.review.reviewed_at,
+          requiresUnsharedInvoice: field === "cost" && !shared,
+        };
+      }
+      return next;
+    });
+    setInvoiceNotice("Invoice details added. You can edit them before saving.");
+    if (mode === "complete") setCompleteError(null);
+    else setEditError(null);
+  }
+
+  function undoInvoiceAutofill(mode: "complete" | "edit") {
+    if (!invoiceUndo) return;
+    const { previous, fields, evidence, dateIsDefault, editingOpenPerformer } = invoiceUndo;
+    writeInvoiceDraft(mode, previous, fields, dateIsDefault, editingOpenPerformer);
+    setInvoiceEvidence((current) => {
+      const next = { ...current };
+      for (const field of fields) {
+        const prior = evidence[field];
+        if (prior) next[field] = prior;
+        else delete next[field];
+      }
+      return next;
+    });
+    setInvoiceUndo(null);
+    setInvoiceNotice("Invoice autofill undone. Later edits were kept.");
+    setInvoiceConflict(false);
+    if (mode === "complete") setCompleteError(null);
+    else setEditError(null);
+  }
+
+  function clearInvoiceEvidence(field: InvoiceDraftField) {
+    setInvoiceEvidence((current) => {
+      if (!current[field]) return current;
+      const next = { ...current };
+      delete next[field];
+      return next;
+    });
+    // A later manual edit takes precedence over the autofill snapshot.
+    setInvoiceUndo((current) => {
+      if (!current?.fields.includes(field)) return current;
+      const fields = current.fields.filter((name) => name !== field);
+      return fields.length ? { ...current, fields } : null;
+    });
+  }
+
+  async function verifyDraftSources(item: MaintenanceRow, showError: (message: string | null) => void) {
+    const sources = Object.values(invoiceEvidence);
+    const error = await checkInvoiceEvidence(item, sources);
+    setInvoiceConflict(!!error);
+    if (!error) return true;
+    showError(error);
+    await documentData.loadDocuments();
+    return false;
+  }
+
+  function maintenanceInvoiceAssistance(item: MaintenanceRow | null, mode: "complete" | "edit") {
+    if (!item) return {};
+    const linked = getLinkedDocuments(item.id);
+    const sources = linked.flatMap((document) => {
+      const review = documentData.reviewsByDocumentId[document.id];
+      if (review?.document_type !== "repair_invoice") return [];
+      const linkedIds = new Set(documentData.links.filter((link) => link.document_id === document.id).map((link) => link.maintenance_item_id));
+      return [{
+        filename: document.filename, review,
+        linkedItems: items.filter((record) => linkedIds.has(record.id)),
+      }];
+    });
+    const completing = mode === "complete";
+    const busy = completing ? isCompleting : isSavingEdit;
+    const serviceFields = completing || !!item.completed_at;
+    const source = sources.length === 1 ? sources[0] : sources.find((record) => record.review.document_id === selectedInvoiceId);
+    const shared = !!source && documentData.links.some((link) =>
+      link.document_id === source.review.document_id && link.maintenance_item_id !== item.id);
+    const draft: ServiceDraft = {
+      date: completing ? completeDate : editCompletionDate,
+      mileage: completing ? completeMileage : editServiceMileage,
+      provider: completing ? completeProvider : editServiceProvider,
+      selfPerformed: completing ? completeSelfPerformed : editSelfPerformed,
+      cost: completing ? completeServiceCost : editServiceCost,
+    };
+    const onApply = (details: ServiceDetails) => { if (source) applyInvoiceToDraft(mode, draft, details, source, shared); };
+    return {
+      summary: (
+        <>
+          <MaintenanceInvoiceSummary sources={sources} selected={source} onSelect={setSelectedInvoiceId}
+            linked={linked.length > 0} loading={documentData.isLoading} error={documentData.loadError}
+            busy={busy} serviceFields={serviceFields} shared={shared} dateIsDefault={completing && completeDateIsDefault}
+            current={draft} onApply={onApply} />
+          <InvoiceAutofillFeedback message={invoiceNotice} canUndo={!!invoiceUndo} busy={busy}
+            onUndo={() => undoInvoiceAutofill(mode)} />
+        </>
+      ),
+      costAction: serviceFields && source && shared && !documentData.loadError ? (
+        <SharedMaintenanceInvoiceCost source={source} targetId={item.id} current={draft.cost} busy={busy} onApply={onApply} />
+      ) : null,
+    };
+  }
+
+  function confirmManualInvoiceValues() {
+    if (!window.confirm("Confirm that you have reviewed the current form values and want to keep them as manual entries.")) return;
+    setInvoiceEvidence({});
+    setInvoiceUndo(null);
+    setInvoiceNotice("");
+    setInvoiceConflict(false);
+    setCompleteError(null);
+    setEditError(null);
   }
 
   useEffect(() => {
@@ -362,6 +523,12 @@ export default function VehicleDetailPage() {
 
   const closeEdit = useCallback((restoreFocus = true) => {
     setEditingItem(null);
+    setSelectedInvoiceId("");
+    setInvoiceEvidence({});
+    setInvoiceUndo(null);
+    setInvoiceNotice("");
+    setInvoiceConflict(false);
+    setIsEditingOpenPerformer(false);
     setEditTitle("");
     setEditDueDate("");
     setEditCompletionDate("");
@@ -383,7 +550,7 @@ export default function VehicleDetailPage() {
     const focusTimer = window.setTimeout(() => editTitleInputRef.current?.focus(), 0);
 
     function handleKeyDown(event: KeyboardEvent) {
-      if (event.key !== "Escape") return;
+      if (event.key !== "Escape" || maintenanceSaveRef.current) return;
       event.preventDefault();
       closeEdit();
     }
@@ -397,6 +564,11 @@ export default function VehicleDetailPage() {
 
   const closeCompletion = useCallback((restoreFocus = true) => {
     setCompletingItem(null);
+    setSelectedInvoiceId("");
+    setInvoiceEvidence({});
+    setInvoiceUndo(null);
+    setInvoiceNotice("");
+    setInvoiceConflict(false);
     setCompleteDate("");
     setCompleteMileage("");
     setCompleteProvider("");
@@ -412,10 +584,10 @@ export default function VehicleDetailPage() {
   useEffect(() => {
     if (!completingItem) return;
 
-    const focusTimer = window.setTimeout(() => completeDateInputRef.current?.focus(), 0);
+    const focusTimer = window.setTimeout(() => completeHeadingRef.current?.focus(), 0);
 
     function handleKeyDown(event: KeyboardEvent) {
-      if (event.key !== "Escape" || isCompleting) return;
+      if (event.key !== "Escape" || maintenanceSaveRef.current) return;
       event.preventDefault();
       closeCompletion();
     }
@@ -425,7 +597,7 @@ export default function VehicleDetailPage() {
       window.clearTimeout(focusTimer);
       document.removeEventListener("keydown", handleKeyDown);
     };
-  }, [completingItem, isCompleting, closeCompletion]);
+  }, [completingItem, closeCompletion]);
 
   async function addItem() {
     if (!vehicle || !userId || !canAdd || addingRef.current) return;
@@ -436,6 +608,12 @@ export default function VehicleDetailPage() {
     const parsedMileage = parseServiceMileage(serviceMileage);
     if (addMode === "completed" && parsedMileage.error) {
       setAddError(parsedMileage.error);
+      return;
+    }
+
+    const parsedCost = parseServiceCost(serviceCost);
+    if (addMode === "completed" && parsedCost.error) {
+      setAddError(parsedCost.error);
       return;
     }
 
@@ -457,6 +635,7 @@ export default function VehicleDetailPage() {
       title: title.trim(),
       due_date: addMode === "open" ? dueDate.trim() || null : null,
       completed_at: completedAt,
+      service_cost: addMode === "completed" ? parsedCost.value : null,
       service_mileage: addMode === "completed" ? parsedMileage.value : null,
       service_provider: normalizedServiceProvider,
       self_performed: addMode === "completed" ? selfPerformed : false,
@@ -529,15 +708,10 @@ export default function VehicleDetailPage() {
       }
 
       setItems((current) => current.filter((item) => item.id !== itemId));
-      setLinkedDocumentsByMaintenanceId((current) => {
-        const next = { ...current };
-        delete next[itemId];
-        return next;
-      });
       closeDelete(true);
       setAddAnnouncement("Maintenance item deleted.");
       try {
-        await loadAll();
+        await Promise.all([loadAll(), documentData.loadDocuments()]);
       } catch {
         alert("Maintenance item deleted. Reload the page to refresh the rest of the list.");
       }
@@ -554,13 +728,15 @@ export default function VehicleDetailPage() {
     setCompleteError(null);
     setCompletingItem(item);
     setCompleteDate(getLocalDateInputValue());
+    setCompleteDateIsDefault(true);
     setCompleteMileage(item.service_mileage?.toString() ?? "");
+    setCompleteServiceCost(item.service_cost?.toFixed(2) ?? "");
     setCompleteProvider(item.self_performed ? "" : item.service_provider ?? "");
     setCompleteSelfPerformed(item.self_performed);
   }
 
   async function markCompleted() {
-    if (!completingItem) return;
+    if (!completingItem || maintenanceSaveRef.current) return;
 
     setCompleteError(null);
     const completedAt = dateOnlyToNoonUtc(completeDate);
@@ -575,40 +751,41 @@ export default function VehicleDetailPage() {
       return;
     }
 
+    const parsedCost = parseServiceCost(completeServiceCost);
+    if (parsedCost.error) {
+      setCompleteError(parsedCost.error);
+      return;
+    }
+
     const normalizedServiceProvider = completeSelfPerformed
       ? null
       : completeProvider.trim() || null;
 
+    maintenanceSaveRef.current = true;
     setIsCompleting(true);
-    const { error } = await supabase
-      .from("maintenance_items")
-      .update({
+    try {
+      if (!(await verifyDraftSources(completingItem, setCompleteError))) return;
+      const result = await saveMaintenanceDetails(completingItem, {
         completed_at: completedAt,
+        service_cost: parsedCost.value,
         service_mileage: parsedMileage.value,
         service_provider: normalizedServiceProvider,
         self_performed: completeSelfPerformed,
-      })
-      .eq("id", completingItem.id);
-
-    if (error) {
-      setCompleteError(error.message);
+      });
+      if (!result.data) {
+        setCompleteError(result.error);
+        return;
+      }
+      const updatedItem = result.data;
+      setItems((current) => current.map((item) => item.id === updatedItem.id ? updatedItem : item));
+      closeCompletion(false);
+      window.requestAnimationFrame(() => maintenanceHistoryHeadingRef.current?.focus());
+    } catch {
+      setCompleteError("The save could not be confirmed. Check the record before retrying.");
+    } finally {
+      maintenanceSaveRef.current = false;
       setIsCompleting(false);
-      return;
     }
-
-    setItems((prev) => prev.map((item) => (
-      item.id === completingItem.id
-        ? {
-            ...item,
-            completed_at: completedAt,
-            service_mileage: parsedMileage.value,
-            service_provider: normalizedServiceProvider,
-            self_performed: completeSelfPerformed,
-          }
-        : item
-    )));
-    closeCompletion(false);
-    window.requestAnimationFrame(() => maintenanceHistoryHeadingRef.current?.focus());
   }
 
   async function reopen(id: string) {
@@ -637,13 +814,14 @@ export default function VehicleDetailPage() {
     setEditCompletionDate(displayedCompletionDate);
     setOriginalEditCompletionDate(displayedCompletionDate);
     setEditServiceMileage(item.service_mileage?.toString() ?? "");
+    setEditServiceCost(item.service_cost?.toFixed(2) ?? "");
     setEditServiceProvider(item.self_performed ? "" : item.service_provider ?? "");
     setEditSelfPerformed(item.self_performed);
     setEditNotes(item.notes ?? "");
   }
 
   async function saveEdit() {
-    if (!editingItem) return;
+    if (!editingItem || maintenanceSaveRef.current) return;
 
     const nextTitle = editTitle.trim();
     if (!nextTitle) {
@@ -651,11 +829,17 @@ export default function VehicleDetailPage() {
       return;
     }
 
-    setIsSavingEdit(true);
-
+    setEditError(null);
     const parsedMileage = parseServiceMileage(editServiceMileage);
     if (editingItem.completed_at && parsedMileage.error) {
       setEditError(parsedMileage.error);
+      setIsSavingEdit(false);
+      return;
+    }
+
+    const parsedCost = parseServiceCost(editServiceCost);
+    if (editingItem.completed_at && parsedCost.error) {
+      setEditError(parsedCost.error);
       setIsSavingEdit(false);
       return;
     }
@@ -678,39 +862,41 @@ export default function VehicleDetailPage() {
       }
     }
 
+    const normalizedProvider = editSelfPerformed ? null : editServiceProvider.trim() || null;
+    const nextDueDate = editDueDate || null;
+    const nextNotes = editNotes.trim() || null;
+    const performerChanged = normalizedProvider !== editingItem.service_provider || editSelfPerformed !== editingItem.self_performed;
     const payload = {
-      title: nextTitle,
-      due_date: editDueDate ? editDueDate : null,
-      notes: editNotes.trim() ? editNotes.trim() : null,
-      ...(editingItem.completed_at
-        ? {
-            completed_at: nextCompletedAt,
-            service_mileage: parsedMileage.value,
-            service_provider: editSelfPerformed
-              ? null
-              : editServiceProvider.trim() || null,
-            self_performed: editSelfPerformed,
-          }
-        : {}),
+      ...(nextTitle !== editingItem.title ? { title: nextTitle } : {}),
+      ...(nextDueDate !== editingItem.due_date ? { due_date: nextDueDate } : {}),
+      ...(nextNotes !== editingItem.notes ? { notes: nextNotes } : {}),
+      ...(editingItem.completed_at && nextCompletedAt !== editingItem.completed_at ? { completed_at: nextCompletedAt } : {}),
+      ...(editingItem.completed_at && parsedMileage.value !== editingItem.service_mileage ? { service_mileage: parsedMileage.value } : {}),
+      ...(editingItem.completed_at && parsedCost.value !== editingItem.service_cost ? { service_cost: parsedCost.value } : {}),
+      ...((editingItem.completed_at || isEditingOpenPerformer) && performerChanged
+        ? { service_provider: normalizedProvider, self_performed: editSelfPerformed } : {}),
     };
 
-    const { error } = await supabase
-      .from("maintenance_items")
-      .update(payload)
-      .eq("id", editingItem.id);
-
-    if (error) {
-      setEditError(error.message);
+    maintenanceSaveRef.current = true;
+    setIsSavingEdit(true);
+    try {
+      if (!(await verifyDraftSources(editingItem, setEditError))) return;
+      if (Object.keys(payload).length) {
+        const result = await saveMaintenanceDetails(editingItem, payload);
+        if (!result.data) {
+          setEditError(result.error);
+          return;
+        }
+        const updatedItem = result.data;
+        setItems((current) => current.map((item) => item.id === updatedItem.id ? updatedItem : item));
+      }
+      closeEdit();
+    } catch {
+      setEditError("The save could not be confirmed. Check the record before retrying.");
+    } finally {
+      maintenanceSaveRef.current = false;
       setIsSavingEdit(false);
-      return;
     }
-
-    setItems((prev) =>
-      prev.map((item) => (item.id === editingItem.id ? { ...item, ...payload } : item)),
-    );
-
-    setIsSavingEdit(false);
-    closeEdit();
   }
 
   function submitAddItem(event: FormEvent<HTMLFormElement>) {
@@ -729,6 +915,7 @@ export default function VehicleDetailPage() {
     setDueDate("");
     setCompletionDate(getLocalDateInputValue());
     setServiceMileage("");
+    setServiceCost("");
     setServiceProvider("");
     setSelfPerformed(false);
     setNotes("");
@@ -769,6 +956,9 @@ export default function VehicleDetailPage() {
       </AppShell>
     );
   }
+
+  const editInvoice = maintenanceInvoiceAssistance(editingItem, "edit");
+  const completionInvoice = maintenanceInvoiceAssistance(completingItem, "complete");
 
   return (
     <AppShell authenticated displayName={displayName} contentWidth="narrow">
@@ -910,6 +1100,12 @@ export default function VehicleDetailPage() {
                       />
                     </label>
 
+                    <ServiceCostField
+                      value={serviceCost}
+                      onChange={setServiceCost}
+                      disabled={isAdding}
+                    />
+
                     <PerformerFields
                       provider={serviceProvider}
                       selfPerformed={selfPerformed}
@@ -963,10 +1159,11 @@ export default function VehicleDetailPage() {
                   dueDate={item.due_date}
                   completedAt={item.completed_at}
                   serviceMileage={item.service_mileage}
+                  serviceCost={item.service_cost}
                   serviceProvider={item.service_provider}
                   selfPerformed={item.self_performed}
                   notes={item.notes}
-                  linkedDocuments={linkedDocumentsByMaintenanceId[item.id] ?? []}
+                  linkedDocuments={getLinkedDocuments(item.id)}
                   onOpenLinkedDocument={(document) => void openLinkedDocument(document)}
                   onEdit={(trigger) => openEdit(item, trigger)}
                   onDelete={ownedGarageId === vehicle.garage_id ? (trigger) => openDelete(item, trigger) : undefined}
@@ -1011,10 +1208,11 @@ export default function VehicleDetailPage() {
                   dueDate={item.due_date}
                   completedAt={item.completed_at}
                   serviceMileage={item.service_mileage}
+                  serviceCost={item.service_cost}
                   serviceProvider={item.service_provider}
                   selfPerformed={item.self_performed}
                   notes={item.notes}
-                  linkedDocuments={linkedDocumentsByMaintenanceId[item.id] ?? []}
+                  linkedDocuments={getLinkedDocuments(item.id)}
                   onOpenLinkedDocument={(document) => void openLinkedDocument(document)}
                   onEdit={(trigger) => openEdit(item, trigger)}
                   onDelete={ownedGarageId === vehicle.garage_id ? (trigger) => openDelete(item, trigger) : undefined}
@@ -1032,6 +1230,8 @@ export default function VehicleDetailPage() {
           vehicleId={vehicle.id}
           currentUserId={userId}
           maintenanceItems={items}
+          documentData={documentData}
+          isGarageOwner={ownedGarageId === vehicle.garage_id}
           onMaintenanceDataChange={async () => { await loadAll(); }}
         />
       ) : null}
@@ -1094,16 +1294,19 @@ export default function VehicleDetailPage() {
                 <input
                   ref={editTitleInputRef}
                   value={editTitle}
+                  disabled={isSavingEdit}
                   onChange={(event) => setEditTitle(event.target.value)}
                   className={styles.input}
                 />
               </label>
 
+              {editInvoice.summary}
               <label className={styles.label}>
                 Due date <span className={styles.optional}>(optional)</span>
                 <input
                   type="date"
                   value={editDueDate}
+                  disabled={isSavingEdit}
                   onChange={(event) => setEditDueDate(event.target.value)}
                   className={styles.input}
                 />
@@ -1112,6 +1315,7 @@ export default function VehicleDetailPage() {
                   type="button"
                   variant="ghost"
                   className={styles.clearDateButton}
+                  disabled={isSavingEdit}
                   onClick={() => setEditDueDate("")}
                 >
                   Clear due date · Unscheduled
@@ -1126,8 +1330,12 @@ export default function VehicleDetailPage() {
                       required
                       type="date"
                       value={editCompletionDate}
+                      disabled={isSavingEdit}
                       max={getLocalDateInputValue()}
-                      onChange={(event) => setEditCompletionDate(event.target.value)}
+                      onChange={(event) => {
+                        clearInvoiceEvidence("date");
+                        setEditCompletionDate(event.target.value);
+                      }}
                       className={styles.input}
                     />
                   </label>
@@ -1141,25 +1349,58 @@ export default function VehicleDetailPage() {
                       max={MAX_POSTGRES_INTEGER}
                       step="1"
                       value={editServiceMileage}
-                      onChange={(event) => setEditServiceMileage(event.target.value)}
+                      disabled={isSavingEdit}
+                      onChange={(event) => {
+                        clearInvoiceEvidence("mileage");
+                        setEditServiceMileage(event.target.value);
+                      }}
                       className={styles.input}
                     />
                   </label>
+
+                  <div>
+                    <ServiceCostField value={editServiceCost} disabled={isSavingEdit}
+                      onChange={(value) => {
+                        clearInvoiceEvidence("cost");
+                        setEditServiceCost(value);
+                      }} />
+                    {editInvoice.costAction}
+                  </div>
 
                   <PerformerFields
                     provider={editServiceProvider}
                     selfPerformed={editSelfPerformed}
                     disabled={isSavingEdit}
-                    onProviderChange={setEditServiceProvider}
-                    onSelfPerformedChange={setEditSelfPerformed}
+                    onProviderChange={(value) => {
+                      clearInvoiceEvidence("performer");
+                      setEditServiceProvider(value);
+                    }}
+                    onSelfPerformedChange={(value) => {
+                      clearInvoiceEvidence("performer");
+                      setEditSelfPerformed(value);
+                    }}
                   />
                 </div>
+              ) : null}
+
+              {!editingItem.completed_at && isEditingOpenPerformer ? (
+                <PerformerFields provider={editServiceProvider} selfPerformed={editSelfPerformed}
+                  disabled={isSavingEdit}
+                  onProviderChange={(value) => {
+                    clearInvoiceEvidence("performer");
+                    setEditServiceProvider(value);
+                  }}
+                  onSelfPerformedChange={(value) => {
+                    clearInvoiceEvidence("performer");
+                    setEditSelfPerformed(value);
+                  }} />
               ) : null}
 
               <label className={styles.label}>
                 Notes <span className={styles.optional}>(optional)</span>
                 <textarea
                   value={editNotes}
+                  disabled={isSavingEdit}
                   onChange={(event) => setEditNotes(event.target.value)}
                   className={styles.textarea}
                 />
@@ -1170,9 +1411,14 @@ export default function VehicleDetailPage() {
                   {editError}
                 </p>
               ) : null}
+              {invoiceConflict ? (
+                <Button size="sm" variant="ghost" disabled={isSavingEdit} onClick={confirmManualInvoiceValues}>
+                  Use current values as manual entries
+                </Button>
+              ) : null}
 
               <div className={styles.formActions}>
-                <Button type="button" variant="ghost" onClick={() => closeEdit()}>
+                <Button type="button" variant="ghost" disabled={isSavingEdit} onClick={() => closeEdit()}>
                   Cancel
                 </Button>
                 <Button type="submit" variant="primary" disabled={isSavingEdit}>
@@ -1194,7 +1440,7 @@ export default function VehicleDetailPage() {
             padding="lg"
             className={styles.dialog}
           >
-            <h2 id="complete-maintenance-title" className={styles.dialogTitle}>
+            <h2 id="complete-maintenance-title" className={styles.dialogTitle} ref={completeHeadingRef} tabIndex={-1}>
               Mark maintenance done
             </h2>
             <p className={styles.dialogDescription}>{completingItem.title}</p>
@@ -1206,15 +1452,20 @@ export default function VehicleDetailPage() {
                 void markCompleted();
               }}
             >
+              {completionInvoice.summary}
               <label className={styles.label}>
                 Completion date
                 <input
                   required
-                  ref={completeDateInputRef}
                   type="date"
                   value={completeDate}
+                  disabled={isCompleting}
                   max={getLocalDateInputValue()}
-                  onChange={(event) => setCompleteDate(event.target.value)}
+                  onChange={(event) => {
+                    clearInvoiceEvidence("date");
+                    setCompleteDateIsDefault(false);
+                    setCompleteDate(event.target.value);
+                  }}
                   className={styles.input}
                 />
               </label>
@@ -1228,23 +1479,47 @@ export default function VehicleDetailPage() {
                   max={MAX_POSTGRES_INTEGER}
                   step="1"
                   value={completeMileage}
-                  onChange={(event) => setCompleteMileage(event.target.value)}
+                  disabled={isCompleting}
+                  onChange={(event) => {
+                    clearInvoiceEvidence("mileage");
+                    setCompleteMileage(event.target.value);
+                  }}
                   className={styles.input}
                 />
               </label>
+
+              <div>
+                <ServiceCostField value={completeServiceCost} disabled={isCompleting}
+                  onChange={(value) => {
+                    clearInvoiceEvidence("cost");
+                    setCompleteServiceCost(value);
+                  }} />
+                {completionInvoice.costAction}
+              </div>
 
               <PerformerFields
                 provider={completeProvider}
                 selfPerformed={completeSelfPerformed}
                 disabled={isCompleting}
-                onProviderChange={setCompleteProvider}
-                onSelfPerformedChange={setCompleteSelfPerformed}
+                onProviderChange={(value) => {
+                  clearInvoiceEvidence("performer");
+                  setCompleteProvider(value);
+                }}
+                onSelfPerformedChange={(value) => {
+                  clearInvoiceEvidence("performer");
+                  setCompleteSelfPerformed(value);
+                }}
               />
 
               {completeError ? (
                 <p role="alert" className={styles.dialogError}>
                   {completeError}
                 </p>
+              ) : null}
+              {invoiceConflict ? (
+                <Button size="sm" variant="ghost" disabled={isCompleting} onClick={confirmManualInvoiceValues}>
+                  Use current values as manual entries
+                </Button>
               ) : null}
 
               <div className={styles.formActions}>

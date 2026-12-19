@@ -157,6 +157,7 @@ export type Database = {
           id: string
           notes: string | null
           self_performed: boolean
+          service_cost: number | null
           service_mileage: number | null
           service_provider: string | null
           title: string
@@ -171,6 +172,7 @@ export type Database = {
           id?: string
           notes?: string | null
           self_performed?: boolean
+          service_cost?: number | null
           service_mileage?: number | null
           service_provider?: string | null
           title: string
@@ -185,6 +187,7 @@ export type Database = {
           id?: string
           notes?: string | null
           self_performed?: boolean
+          service_cost?: number | null
           service_mileage?: number | null
           service_provider?: string | null
           title?: string

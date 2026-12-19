@@ -21,6 +21,8 @@ New users are provisioned with a garage and an owner membership automatically. G
 
 Maintenance records support historical completion dates, service mileage, and either a service provider or self-performed work. Owners can explicitly confirm deletion from a maintenance card's overflow menu. Deletion removes the maintenance record and its links, leaving the original vehicle documents and saved reviews available. The Add Maintenance form prevents overlapping submissions and allows recurring work with identical titles.
 
+In local development, users can record an optional USD total when adding, completing, or editing completed maintenance. Completed cards display recorded costs, including $0.00. Reopening preserves the cost for the next completion, and invoice totals remain separate. Production release is pending.
+
 ## Technology
 
 - Next.js 16 with the App Router
@@ -59,7 +61,7 @@ Use `npm ci` on first setup and `cp .env.glovebox.local.example .env.glovebox.lo
 For local development, use the ignored `.env.glovebox.local` profile:
 
 ```dotenv
-NEXT_PUBLIC_SUPABASE_URL=http://127.0.0.1:54321
+NEXT_PUBLIC_SUPABASE_URL=http://127.0.0.1:34321
 NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=
 OPENAI_API_KEY=
 ```
@@ -76,7 +78,7 @@ From the normal development checkout, with the isolated Supabase stack already r
 npm run dev
 ```
 
-Open [the local login page](http://127.0.0.1:3001/login) and check for **Local development**. Use the accounts and private credential procedure in the [synthetic fixture checklist](docs/testing/local-supabase/fixture-checklist.md). The launcher checks Auth readiness at `http://127.0.0.1:54321` before starting Next.js and exits if the local profile, key, or gateway fails validation. It has no database administration commands.
+Open [the local login page](http://127.0.0.1:3001/login) and check for **Local development**. Use the accounts and private credential procedure in the [synthetic fixture checklist](docs/testing/local-supabase/fixture-checklist.md). The launcher checks Auth readiness at `http://127.0.0.1:34321` before starting Next.js and exits if the local profile, key, or gateway fails validation. It has no database administration commands.
 
 AI is off by default. To test it deliberately, stop Next.js with Ctrl+C, add a development `OPENAI_API_KEY` to the ignored `.env.glovebox.local` profile, and run `npm run dev -- --ai`. Use synthetic documents. The server-side analysis route sends authorized document content to OpenAI. To return to the AI-disabled workflow, stop Next.js and run `npm run dev`.
 
@@ -104,7 +106,7 @@ The application uses `garages`, `garage_members`, `profiles`, `vehicles`, `maint
 
 The historical public schema snapshot is in `supabase/baseline/`, and generated types are in `lib/database.types.ts`. The first file in `supabase/migrations/` reconstructs that snapshot in a fresh, initialized local Supabase PostgreSQL 17 database. The six incremental migrations follow in timestamp order. All seven migrations were verified on a fresh local stack and again with an explicitly local reset. The generated public schema matched the checked-in types.
 
-The stack uses Docker project ID `digital-glovebox-local` and API port `54321`. Seeding and optional analytics are disabled. Use an unlinked checkout with local-only configuration and synthetic test data.
+The stack uses Docker project ID `digital-glovebox-local`. The local ports are `34321` for API and Auth, `34322` for PostgreSQL, `34323` for Studio, and `34324` for mail capture. Seeding and optional analytics are disabled. Use an unlinked checkout with local-only configuration and synthetic test data.
 
 ### Start and stop the local environment
 
@@ -124,10 +126,18 @@ if ($LASTEXITCODE -ne 0 -or $engine -ne 'linux') { throw 'Local Docker Desktop L
 docker ps --filter 'label=com.supabase.cli.project=digital-glovebox-local'
 ```
 
-If the stack is stopped, start the existing project in that shell. Startup output contains local credentials, so use a private terminal.
+To resume the preserved stack without running migrations or seeds, start it with a temporary configuration that uses the same project ID and ports but contains no migration files. Run this in the verified replay shell. Startup output contains local credentials, so use a private terminal.
 
 ```powershell
-.\node_modules\.bin\supabase.cmd start --network-id digital-glovebox-loopback --exclude logflare,vector
+$startupDir = Join-Path $env:TEMP ('glovebox-start-' + [Guid]::NewGuid().ToString('N'))
+$config = Get-Content -Raw -LiteralPath 'supabase/config.toml'
+$migrations = '(?m)(^\[db\.migrations\]\r?\n(?:#[^\r\n]*\r?\n)*enabled = )true\b'
+$seedDisabled = '(?m)^\[db\.seed\]\r?\n(?:#[^\r\n]*\r?\n)*enabled = false'
+$startupConfig = [regex]::Replace($config, $migrations, '${1}false')
+if ($startupConfig -eq $config -or $config -notmatch $seedDisabled) { throw 'Migration and seed startup guard failed' }
+New-Item -ItemType Directory -Path (Join-Path $startupDir 'supabase') | Out-Null
+[IO.File]::WriteAllText((Join-Path $startupDir 'supabase/config.toml'), $startupConfig)
+.\node_modules\.bin\supabase.cmd start --workdir $startupDir --network-id digital-glovebox-loopback --exclude logflare,vector
 ```
 
 Check the Docker publications and actual Windows listeners, including when reusing a running stack.
@@ -137,7 +147,7 @@ docker port supabase_kong_digital-glovebox-local
 docker port supabase_db_digital-glovebox-local
 docker port supabase_studio_digital-glovebox-local
 docker port supabase_inbucket_digital-glovebox-local
-Get-NetTCPConnection -State Listen -LocalPort 54321,54322,54323,54324 |
+Get-NetTCPConnection -State Listen -LocalPort 34321,34322,34323,34324 |
   Sort-Object LocalPort, LocalAddress |
   Select-Object LocalPort, LocalAddress
 ```
@@ -205,6 +215,8 @@ The repository does not contain a tracked `vercel.json`; deployment behavior bey
 
 Run `npm run build` locally before intentionally pushing a production change.
 
+The [service-cost and invoice assistance release guide](docs/releases/maintenance-service-cost/README.md) records the pending SQL Editor checks, exact reviewed migration, and production smoke tests. Verify the hosted column before deploying the application change.
+
 ## Returning to the project later
 
 1. Read `README.md` and `AGENTS.md`. Use `git status` and recent commits to identify the branch and preserve any work in progress.
@@ -220,6 +232,10 @@ Originals are saved to private Supabase Storage. Authorized users open or downlo
 The initial review starts from an AI-generated proposal. Users compare it with the original, correct fields such as expiration date, service date, mileage, provider, completed work, recommendations, and total, then explicitly save the review. Users can edit saved reviews. Re-analysis presents the new proposal separately and preserves the saved review and any open draft. Replacing unsaved edits requires confirmation.
 
 Users can link a saved repair-invoice review to existing maintenance on the same vehicle and explicitly apply selected date, mileage, and provider fields during or after linking. AI output remains a proposal. Maintenance creation and synchronization always require a separate user action.
+
+In local development, Mark done and Edit maintenance display a compact summary of a linked reviewed repair invoice. Select a source when several reviews are available. **Use invoice details** fills applicable date, mileage, provider, and cost fields in one action. Replacing existing or manually entered values requires one confirmation. The fields remain editable, and **Undo** restores the latest autofill while keeping later manual edits. For shared invoices, autofill leaves the cost as entered. The cost field offers a warning with an expandable list of other recorded maintenance costs, and the full total can be applied separately. Open maintenance stays open when edited. Document-side actions still allow users to link only or apply selected details. Production release is pending.
+
+Invoice-assisted saves check the review revision and link before updating the selected maintenance fields. If autofill supplied the full invoice cost, saving also checks whether another maintenance record now shares that invoice. The checks and update use separate requests, so a review or link can still change between them. Maintenance updates check the original values of the fields they write. If a new link succeeds but the update fails, the link is kept and the form reports that the selected details were unsaved.
 
 ## Product roadmap
 
