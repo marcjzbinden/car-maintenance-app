@@ -265,6 +265,7 @@ export function DocumentReviewForm({
               className={styles.input}
               onChange={updateField("document_type")}
             >
+              <option value="" disabled>Choose a document type</option>
               {documentTypeOptions.map((option) => (
                 <option key={option.value} value={option.value}>
                   {option.label}

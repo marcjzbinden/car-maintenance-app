@@ -56,8 +56,8 @@ Automated regression testing, macOS validation where needed, and deliberate LAN 
 
 ### Phase 3 — Intelligent maintenance records · near term
 
-- Optional structured service expenses and application of reviewed invoice details are live in production. The invoice creation workflow is part of this release.
-- Initial manual document reviews without AI, a current odometer reading backed by historical mileage observations, and improved service and warranty history.
+- Implemented workflows include structured service costs, applying reviewed invoice details, creating completed maintenance from a reviewed invoice, and entering the first document review without AI.
+- A current odometer reading backed by historical mileage observations and improved service and warranty history remain planned.
 - Vehicle-specific recurring maintenance preferences, preferred parts and fluids, and mileage-based or time-based intervals.
 - Intelligent preventive maintenance planning. Use AI to propose a plan from manufacturer schedules, current vehicle mileage, existing service history, and owner preferences. Show the basis for each proposal and require human approval before adding maintenance items.
 - Digital service stickers that display the next service target.
@@ -116,19 +116,35 @@ This sequence is subject to product owner review. Each manual workflow should de
 
 1. **Structured maintenance service costs · live in production.** Completed maintenance can record an optional USD cost. Invoice totals stay on the source review. Future allocation must make attribution explicit so the same total cannot silently become multiple service expenses.
 2. **Invoice-to-maintenance detail application · live in production.** Maintenance forms fill editable fields in one action with Undo. Shared invoice costs require a separate choice. Document actions support selective application.
-3. **Create completed maintenance directly from reviewed invoices.** Require an explicit action and keep the source invoice linked.
-4. **Create the first document review manually.** Provide a form for new documents that works without AI.
-5. **Vehicle odometer and mileage history.** Capture dated observations and expose the latest known reading.
-6. **Recurring maintenance preferences.** Record vehicle-specific intervals, preferred parts, and fluids.
-7. **Mileage-based reminders and digital service stickers.** Use approved rules and account for aging mileage observations.
-8. **AI odometer photo capture.** Propose a reading for review, retaining its source.
-9. **Conversational maintenance entry.** Present related record changes together for explicit confirmation.
+3. **Create completed maintenance directly from reviewed invoices · live in production.** Require an explicit action and keep the source invoice linked.
+4. **Create the first document review manually · implemented.** Use the shared review form and invoice workflows without AI.
+5. **Vehicle detail redesign · next UX priority.** Make it easy to find the next action, past service, and supporting documents on a phone.
+6. **Vehicle odometer and mileage history.** Capture dated observations and expose the latest known reading.
+7. **Recurring maintenance preferences.** Record vehicle-specific intervals, preferred parts, and fluids.
+8. **Mileage-based reminders and digital service stickers.** Use approved rules and account for aging mileage observations.
+9. **AI odometer photo capture.** Propose a reading for review, retaining its source.
+10. **Conversational maintenance entry.** Present related record changes together for explicit confirmation.
+
+### Vehicle detail redesign · planned
+
+Design for mobile first. Tabs should organize information without restricting workflows. Keep maintenance records distinct from their supporting documents. Use compact summaries with expandable details to reduce scrolling.
+
+- **Overview** highlights maintenance that needs action and recent service history.
+- **Maintenance** provides a dedicated, compact history with direct access to linked invoices.
+- **Documents** provides a compact vehicle document library. Show review fields relevant to the document type and let users expand saved reviews.
+
+Allow users to attach documents from either direction without switching tabs to finish the task.
+
+- **From open or completed maintenance**, keep the item selected while the user uploads a new document or chooses an existing document for that vehicle.
+- **From Documents**, offer a searchable maintenance list grouped into open and completed items. Show due or completion dates and mileage when available to help distinguish similar records.
+- Preserve the option to create completed maintenance directly from a reviewed invoice. Require explicit confirmation before applying invoice details to existing maintenance.
+- Reuse the existing document links and garage and vehicle authorization checks in both directions. Share the same attachment logic and avoid duplicating records or files.
 
 ## Future backlog and decisions
 
 - **Membership and onboarding.** Add garage invitations and improve membership management. Before wider access, re-enable email verification and support both instant-session and confirmation-required signup flows. Email verification establishes control of an address. Evaluate separate abuse controls, including invite-only or approved-email beta access, invite codes, bot or CAPTCHA protection, signup rate limits, account and garage resource limits, and abuse monitoring. Preserve garage isolation and keep onboarding simple. Revisit site-wide administration only when usage demonstrates a need.
 - **AI reliability and costs.** Evaluate usage limits and spending controls. Improve analysis retries, durable processing status, and operational monitoring. Extend analysis to HEIC/HEIF, which the app currently accepts for storage.
-- **Document usability and access.** Make saved reviews compact or collapsible, and evaluate authenticated document serving as a possible security enhancement to the current short-lived signed URL workflow.
+- **Document access.** Evaluate authenticated document serving as a possible security enhancement to the current short-lived signed URL workflow.
 - **Development coverage.** Add automated regression tests, validate macOS where needed, and design a deliberate mobile and LAN workflow.
 
 Open design decisions include allocating invoice totals and handling partial expense attribution, correcting or superseding odometer observations without losing history, handling an incomplete or conflicting group of proposed changes, choosing reminder freshness thresholds and delivery preferences, and setting AI usage limits. Integration choices and any configurable automation remain subject to separate review.

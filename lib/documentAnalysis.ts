@@ -26,7 +26,7 @@ export type DocumentReviewValues = Omit<
 >;
 
 export type DocumentReviewDraft = {
-  document_type: AnalysisDocumentType;
+  document_type: AnalysisDocumentType | "";
   document_date: string;
   expiration_date: string;
   mileage: string;

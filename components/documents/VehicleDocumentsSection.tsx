@@ -10,6 +10,7 @@ import {
 import { Button, Card, StatusBadge } from "@/components/ui";
 import type { Tables, TablesInsert } from "@/lib/database.types";
 import {
+  analysisDocumentTypes,
   isAnalyzableDocumentMimeType,
   isDocumentAnalysisResult,
   type DocumentAnalysisResult,
@@ -164,6 +165,7 @@ function normalizeReviewDraft(
   documentId: string,
   draft: DocumentReviewDraft,
 ): { payload: ReviewWritePayload; error: null } | { payload: null; error: string } {
+  if (!draft.document_type) return { payload: null, error: "Choose a document type." };
   const mileageText = draft.mileage.trim();
   const totalCostText = draft.total_cost.trim();
 
@@ -250,8 +252,11 @@ export function VehicleDocumentsSection({
     Record<string, DocumentReviewDraft>
   >({});
   const [draftOriginByDocumentId, setDraftOriginByDocumentId] = useState<
-    Record<string, "ai" | "saved">
+    Record<string, "ai" | "saved" | "manual">
   >({});
+  const draftRevisionByDocumentId = useRef(new Map<string, string | null>());
+  const activeAnalysis = useRef<{ documentId: string; keepSeparate: boolean } | null>(null);
+  const savingReviewRef = useRef(false);
   const [draftEvidenceByDocumentId, setDraftEvidenceByDocumentId] = useState<
     Record<string, string | null>
   >({});
@@ -555,9 +560,12 @@ export function VehicleDocumentsSection({
   function setReviewDraft(
     documentId: string,
     draft: DocumentReviewDraft,
-    origin: "ai" | "saved",
+    origin: "ai" | "saved" | "manual",
     evidence: string | null = null,
+    revision: string | null = null,
   ) {
+    draftRevisionByDocumentId.current.set(documentId, revision);
+    if (activeAnalysis.current?.documentId === documentId) activeAnalysis.current.keepSeparate = true;
     setDraftByDocumentId((current) => ({ ...current, [documentId]: draft }));
     setDraftOriginByDocumentId((current) => ({
       ...current,
@@ -575,6 +583,7 @@ export function VehicleDocumentsSection({
   }
 
   function clearReviewDraft(documentId: string) {
+    draftRevisionByDocumentId.current.delete(documentId);
     setDraftByDocumentId((current) => {
       const next = { ...current };
       delete next[documentId];
@@ -598,13 +607,32 @@ export function VehicleDocumentsSection({
   }
 
   function editSavedReview(review: VehicleDocumentReview) {
-    setReviewDraft(review.document_id, createReviewDraft(review), "saved");
+    setReviewDraft(review.document_id, createReviewDraft(review), "saved", null, review.reviewed_at);
+  }
+
+  function enterDetailsManually(document: VehicleDocument) {
+    if (reviewsByDocumentId[document.id] || draftRevisionByDocumentId.current.has(document.id)) return;
+    const documentType = analysisDocumentTypes.find((type) => type === document.document_type);
+    setReviewDraft(document.id, {
+      document_type: documentType ?? "",
+      document_date: document.document_date ?? "",
+      expiration_date: "",
+      mileage: "",
+      provider: "",
+      total_cost: "",
+      completed_work: [],
+      recommendations: [],
+    }, "manual");
+    window.requestAnimationFrame(() => {
+      window.document.getElementById("review-form-" + document.id)?.querySelector("select")?.focus();
+    });
   }
 
   function applyProposalAsDraft(
     documentId: string,
     analysis: DocumentAnalysisResult,
   ) {
+    if (savingReviewRef.current) return;
     if (
       draftByDocumentId[documentId] &&
       !window.confirm("Replace your current unsaved review edits with this AI proposal?")
@@ -617,6 +645,9 @@ export function VehicleDocumentsSection({
       createReviewDraft(analysis),
       "ai",
       analysis.document_date_evidence,
+      draftRevisionByDocumentId.current.has(documentId)
+        ? draftRevisionByDocumentId.current.get(documentId)
+        : reviewsByDocumentId[documentId]?.reviewed_at,
     );
   }
 
@@ -633,7 +664,7 @@ export function VehicleDocumentsSection({
     event: FormEvent<HTMLFormElement>,
   ) {
     event.preventDefault();
-    if (savingReviewDocumentId !== null) return;
+    if (savingReviewRef.current) return;
 
     const draft = draftByDocumentId[document.id];
     if (!draft) return;
@@ -647,6 +678,7 @@ export function VehicleDocumentsSection({
       return;
     }
 
+    savingReviewRef.current = true;
     setSavingReviewDocumentId(document.id);
     setReviewErrorByDocumentId((current) => {
       const next = { ...current };
@@ -655,61 +687,43 @@ export function VehicleDocumentsSection({
     });
     setAnnouncement("");
 
-    const existingReview = reviewsByDocumentId[document.id];
-    const mutation = existingReview
-      ? supabase
-          .from("vehicle_document_reviews")
-          .update(normalized.payload)
-          .eq("document_id", document.id)
-          .select("document_id")
-          .maybeSingle()
-      : supabase
-          .from("vehicle_document_reviews")
-          .insert(normalized.payload)
-          .select("document_id")
-          .maybeSingle();
-    const { data: changedReview, error: saveError } = await mutation;
+    const revision = draftRevisionByDocumentId.current.get(document.id);
+    try {
+      const reviews = supabase.from("vehicle_document_reviews");
+      const mutation = revision
+        ? reviews.update(normalized.payload).eq("document_id", document.id).eq("reviewed_at", revision)
+        : reviews.insert(normalized.payload);
+      const { data: savedReview, error } = await mutation.select("*").maybeSingle();
 
-    if (saveError || !changedReview) {
+      const conflict = error?.code === "23505" || (!!revision && !error && !savedReview);
+      if (conflict || error || !savedReview) {
+        const refreshed = conflict ? await loadDocuments() : false;
+        const message = conflict
+          ? refreshed && refreshed.reviewsByDocumentId[document.id]
+            ? "A saved review has changed. Your draft is still here. Compare it with the saved review, then cancel and reopen Edit review to make changes."
+            : "The saved review changed or is unavailable. Your draft is still here. Reload before editing again."
+          : error?.message ?? "The review was not saved. Check your access and retry.";
+        setReviewErrorByDocumentId((current) => ({ ...current, [document.id]: message }));
+        return;
+      }
+
+      storeReview(savedReview);
+      clearReviewDraft(document.id);
+      discardProposal(document.id);
+      setAnnouncement(`${document.filename} review saved.`);
+    } catch {
       setReviewErrorByDocumentId((current) => ({
         ...current,
-        [document.id]:
-          saveError?.message ?? "The review was not saved. Check your access and retry.",
+        [document.id]: "Could not confirm the save. Your draft is still here. Check the saved review before retrying.",
       }));
+    } finally {
+      savingReviewRef.current = false;
       setSavingReviewDocumentId(null);
-      return;
     }
-
-    const { data: savedReview, error: reloadError } = await supabase
-      .from("vehicle_document_reviews")
-      .select("*")
-      .eq("document_id", document.id)
-      .single();
-
-    if (reloadError || !savedReview) {
-      setReviewErrorByDocumentId((current) => ({
-        ...current,
-        [document.id]:
-          reloadError?.message ??
-          "The review saved, but its persisted values could not be reloaded.",
-      }));
-      setSavingReviewDocumentId(null);
-      return;
-    }
-
-    storeReview(savedReview);
-    clearReviewDraft(document.id);
-    setAnalysisByDocumentId((current) => {
-      const next = { ...current };
-      delete next[document.id];
-      return next;
-    });
-    setSavingReviewDocumentId(null);
-    setAnnouncement(`${document.filename} review saved.`);
   }
 
   async function analyzeDocument(document: VehicleDocument) {
-    if (analyzingDocumentId !== null) return;
+    if (activeAnalysis.current) return;
 
     if (!isAnalyzableDocumentMimeType(document.mime_type)) {
       setAnalysisErrorByDocumentId((current) => ({
@@ -720,6 +734,11 @@ export function VehicleDocumentsSection({
       return;
     }
 
+    const request = {
+      documentId: document.id,
+      keepSeparate: !!reviewsByDocumentId[document.id] || draftRevisionByDocumentId.current.has(document.id),
+    };
+    activeAnalysis.current = request;
     setAnalyzingDocumentId(document.id);
     setAnalysisErrorByDocumentId((current) => {
       const next = { ...current };
@@ -734,6 +753,7 @@ export function VehicleDocumentsSection({
         ...current,
         [document.id]: "Your session is no longer valid. Sign in again.",
       }));
+      activeAnalysis.current = null;
       setAnalyzingDocumentId(null);
       return;
     }
@@ -767,7 +787,7 @@ export function VehicleDocumentsSection({
       }
 
       const analysis = result.analysis;
-      if (!reviewsByDocumentId[document.id] && !draftByDocumentId[document.id]) {
+      if (!request.keepSeparate) {
         setAnalysisByDocumentId((current) => {
           const next = { ...current };
           delete next[document.id];
@@ -795,6 +815,7 @@ export function VehicleDocumentsSection({
             : "AI analysis failed. Please try again.",
       }));
     } finally {
+      activeAnalysis.current = null;
       setAnalyzingDocumentId(null);
     }
   }
@@ -1022,6 +1043,12 @@ export function VehicleDocumentsSection({
                             {isAnalyzing ? "Analyzing…" : "Analyze"}
                           </Button>
                         ) : null}
+                        {!savedReview && !reviewDraft ? (
+                          <Button size="sm" variant="ghost" disabled={isDeleting}
+                            onClick={() => enterDetailsManually(document)}>
+                            Enter details manually
+                          </Button>
+                        ) : null}
                         <Button
                           size="sm"
                           variant="secondary"
@@ -1153,21 +1180,23 @@ export function VehicleDocumentsSection({
                     ) : null}
 
                     {reviewDraft ? (
-                      <DocumentReviewForm
-                        draft={reviewDraft}
-                        evidence={isAiDraft ? draftEvidence : null}
-                        isSaving={isSavingReview}
-                        error={reviewError ?? null}
-                        isAiDraft={isAiDraft}
-                        onChange={(draft) =>
-                          setDraftByDocumentId((current) => ({
-                            ...current,
-                            [document.id]: draft,
-                          }))
-                        }
-                        onCancel={() => clearReviewDraft(document.id)}
-                        onSubmit={(event) => void saveReview(document, event)}
-                      />
+                      <div id={"review-form-" + document.id}>
+                        <DocumentReviewForm
+                          draft={reviewDraft}
+                          evidence={isAiDraft ? draftEvidence : null}
+                          isSaving={isSavingReview}
+                          error={reviewError ?? null}
+                          isAiDraft={isAiDraft}
+                          onChange={(draft) =>
+                            setDraftByDocumentId((current) => ({
+                              ...current,
+                              [document.id]: draft,
+                            }))
+                          }
+                          onCancel={() => clearReviewDraft(document.id)}
+                          onSubmit={(event) => void saveReview(document, event)}
+                        />
+                      </div>
                     ) : null}
 
                     {!reviewDraft && reviewError ? (
