@@ -21,7 +21,7 @@ New users are provisioned with a garage and an owner membership automatically. G
 
 Maintenance records support historical completion dates, service mileage, and either a service provider or self-performed work. Owners can explicitly confirm deletion from a maintenance card's overflow menu. Deletion removes the maintenance record and its links, leaving the original vehicle documents and saved reviews available. The Add Maintenance form prevents overlapping submissions and allows recurring work with identical titles.
 
-In local development, users can record an optional USD total when adding, completing, or editing completed maintenance. Completed cards display recorded costs, including $0.00. Reopening preserves the cost for the next completion, and invoice totals remain separate. Production release is pending.
+Users can record an optional USD total when adding, completing, or editing completed maintenance. Completed cards display recorded costs, including $0.00. Reopening preserves the cost for the next completion, and invoice totals remain separate.
 
 ## Technology
 
@@ -215,7 +215,7 @@ The repository does not contain a tracked `vercel.json`; deployment behavior bey
 
 Run `npm run build` locally before intentionally pushing a production change.
 
-The [service-cost and invoice assistance release guide](docs/releases/maintenance-service-cost/README.md) records the pending SQL Editor checks, exact reviewed migration, and production smoke tests. Verify the hosted column before deploying the application change.
+The [service-cost and invoice assistance release guide](docs/releases/maintenance-service-cost/README.md) records the completed production migration, its validation, and the deployment checks.
 
 ## Returning to the project later
 
@@ -233,7 +233,9 @@ The initial review starts from an AI-generated proposal. Users compare it with t
 
 Users can link a saved repair-invoice review to existing maintenance on the same vehicle and explicitly apply selected date, mileage, and provider fields during or after linking. AI output remains a proposal. Maintenance creation and synchronization always require a separate user action.
 
-In local development, Mark done and Edit maintenance display a compact summary of a linked reviewed repair invoice. Select a source when several reviews are available. **Use invoice details** fills applicable date, mileage, provider, and cost fields in one action. Replacing existing or manually entered values requires one confirmation. The fields remain editable, and **Undo** restores the latest autofill while keeping later manual edits. For shared invoices, autofill leaves the cost as entered. The cost field offers a warning with an expandable list of other recorded maintenance costs, and the full total can be applied separately. Open maintenance stays open when edited. Document-side actions still allow users to link only or apply selected details. Production release is pending.
+Mark done and Edit maintenance display a compact summary of a linked reviewed repair invoice. Select a source when several reviews are available. **Use invoice details** fills applicable date, mileage, provider, and cost fields in one action. Replacing existing or manually entered values requires one confirmation. The fields remain editable, and **Undo** restores the latest autofill while keeping later manual edits. For shared invoices, autofill leaves the cost as entered. The cost field offers a warning with an expandable list of other recorded maintenance costs, and the full total can be applied separately. Open maintenance stays open when edited. Document-side actions still allow users to link only or apply selected details.
+
+**Create maintenance record** on a saved repair invoice opens the existing completed maintenance form. Review the editable suggestions and choose **Create maintenance & link**. An already-linked invoice offers **Create another maintenance record**, lists its existing links, and leaves the new service cost blank. A single database call saves the item and its original document link together. See the [invoice creation release guide](docs/releases/maintenance-from-invoice/README.md) for the production SQL checks, reviewed migration, and deployment procedure.
 
 Invoice-assisted saves check the review revision and link before updating the selected maintenance fields. If autofill supplied the full invoice cost, saving also checks whether another maintenance record now shares that invoice. The checks and update use separate requests, so a review or link can still change between them. Maintenance updates check the original values of the fields they write. If a new link succeeds but the update fails, the link is kept and the form reports that the selected details were unsaved.
 

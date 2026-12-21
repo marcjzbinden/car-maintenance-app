@@ -56,9 +56,10 @@ Automated regression testing, macOS validation where needed, and deliberate LAN 
 
 ### Phase 3 — Intelligent maintenance records · near term
 
-- Optional structured service expenses and shared application of reviewed invoice details are implemented locally and pending production release. Explicit creation of completed maintenance from reviewed invoices remains planned.
+- Optional structured service expenses and application of reviewed invoice details are live in production. The invoice creation workflow is part of this release.
 - Initial manual document reviews without AI, a current odometer reading backed by historical mileage observations, and improved service and warranty history.
 - Vehicle-specific recurring maintenance preferences, preferred parts and fluids, and mileage-based or time-based intervals.
+- Intelligent preventive maintenance planning. Use AI to propose a plan from manufacturer schedules, current vehicle mileage, existing service history, and owner preferences. Show the basis for each proposal and require human approval before adding maintenance items.
 - Digital service stickers that display the next service target.
 
 ### Phase 4 — Intelligent capture · planned
@@ -113,8 +114,8 @@ The **odometer observation** records a reading and when it was observed. The **c
 
 This sequence is subject to product owner review. Each manual workflow should deliver value independently before conversational automation builds on it.
 
-1. **Structured maintenance service costs · implemented locally.** Completed maintenance can record an optional USD cost. Invoice totals stay on the source review. Future allocation must make attribution explicit so the same total cannot silently become multiple service expenses.
-2. **Improve invoice-to-maintenance detail application · implemented locally.** Maintenance forms fill editable fields in one action with Undo. Shared invoice costs require a separate choice. Document actions support selective application.
+1. **Structured maintenance service costs · live in production.** Completed maintenance can record an optional USD cost. Invoice totals stay on the source review. Future allocation must make attribution explicit so the same total cannot silently become multiple service expenses.
+2. **Invoice-to-maintenance detail application · live in production.** Maintenance forms fill editable fields in one action with Undo. Shared invoice costs require a separate choice. Document actions support selective application.
 3. **Create completed maintenance directly from reviewed invoices.** Require an explicit action and keep the source invoice linked.
 4. **Create the first document review manually.** Provide a form for new documents that works without AI.
 5. **Vehicle odometer and mileage history.** Capture dated observations and expose the latest known reading.

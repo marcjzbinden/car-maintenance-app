@@ -42,9 +42,10 @@ export function useVehicleDocuments(garageId: string | null, vehicleId: string) 
         reviewsByDocumentId = Object.fromEntries(reviews.data.map((review) => [review.document_id, review]));
       }
       if (id !== request.current) return false;
-      setSnapshot({ garageId, vehicleId, documents, links, reviewsByDocumentId });
+      const loaded = { garageId, vehicleId, documents, links, reviewsByDocumentId };
+      setSnapshot(loaded);
       setLoadState({ garageId, vehicleId, error: null });
-      return true;
+      return loaded;
     } catch (error) {
       if (id === request.current) {
         setLoadState({ garageId, vehicleId, error: error instanceof Error ? error.message : "Documents could not be loaded." });

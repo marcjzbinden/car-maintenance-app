@@ -17,7 +17,7 @@ import {
   type DocumentReviewValues,
 } from "@/lib/documentAnalysis";
 import { supabase } from "@/lib/supabaseClient";
-import type { MaintenanceInvoiceItem } from "@/lib/maintenanceInvoiceDetails";
+import type { InvoiceSource, MaintenanceInvoiceItem } from "@/lib/maintenanceInvoiceDetails";
 import type { useVehicleDocuments } from "@/lib/useVehicleDocuments";
 import { createUuidV4 } from "@/lib/uuid";
 import { createVehicleDocumentSignedUrl } from "@/lib/vehicleDocumentAccess";
@@ -52,6 +52,7 @@ type VehicleDocumentsSectionProps = {
   documentData: ReturnType<typeof useVehicleDocuments>;
   isGarageOwner: boolean;
   onMaintenanceDataChange: () => Promise<void>;
+  onCreateMaintenance: (source: InvoiceSource, trigger: HTMLButtonElement) => void;
 };
 
 const BUCKET_NAME = "vehicle-documents";
@@ -220,6 +221,7 @@ export function VehicleDocumentsSection({
   documentData,
   isGarageOwner,
   onMaintenanceDataChange,
+  onCreateMaintenance,
 }: VehicleDocumentsSectionProps) {
   const { documents, reviewsByDocumentId, links: maintenanceDocumentLinks,
     loadDocuments, removeDocument, storeReview, isLoading, loadError } = documentData;
@@ -1133,9 +1135,10 @@ export function VehicleDocumentsSection({
                         links={maintenanceDocumentLinks.filter(
                           (link) => link.document_id === document.id,
                         )}
-                        onDocumentRelationshipsChanged={loadDocuments}
+                        onDocumentRelationshipsChanged={async () => !!(await loadDocuments())}
                         onMaintenanceDataChanged={onMaintenanceDataChange}
                         onAnnounce={setAnnouncement}
+                        onCreateMaintenance={reviewDraft ? undefined : onCreateMaintenance}
                       />
                     ) : null}
 

@@ -17,8 +17,12 @@ import {
 import {
   InvoiceAutofillFeedback, MaintenanceInvoiceSummary, SharedMaintenanceInvoiceCost,
 } from "@/components/documents/MaintenanceInvoiceAssistance";
+import { SharedInvoiceCostWarning } from "@/components/documents/InvoiceDetailsFields";
 import { VehicleDocumentsSection } from "@/components/documents/VehicleDocumentsSection";
 import { AppShell, Button, Card, PageHeader, StatusBadge } from "@/components/ui";
+import {
+  createMaintenanceFromInvoice, invoiceCreationDefaults, invoiceLinkCosts, type InvoiceCreationRequest,
+} from "@/lib/createMaintenanceFromInvoice";
 import { resolveAuthenticatedGarage } from "@/lib/garageSetup";
 import {
   completedAtToLocalDateInput,
@@ -27,10 +31,12 @@ import {
 } from "@/lib/maintenanceDates";
 import { supabase } from "@/lib/supabaseClient";
 import {
-  MAX_POSTGRES_INTEGER, checkInvoiceEvidence, parseServiceCost, saveMaintenanceDetails,
+  MAX_POSTGRES_INTEGER, checkInvoiceEvidence, formatInvoiceDate, getInvoiceValues, parseServiceCost,
+  saveMaintenanceDetails, serviceCostFormat,
   type InvoiceEvidence, type InvoiceSource, type ServiceDetails, type ServiceDraft,
 } from "@/lib/maintenanceInvoiceDetails";
 import { useVehicleDocuments } from "@/lib/useVehicleDocuments";
+import { createUuidV4 } from "@/lib/uuid";
 import { createVehicleDocumentSignedUrl } from "@/lib/vehicleDocumentAccess";
 import styles from "./vehicle-detail.module.css";
 
@@ -212,6 +218,13 @@ export default function VehicleDetailPage() {
   const maintenanceSaveRef = useRef(false);
 
   const [showAddItem, setShowAddItem] = useState(false);
+  const [invoiceDraft, setInvoiceDraft] = useState<{ id: string; source: InvoiceSource } | null>(null);
+  const [invoiceNeedsReview, setInvoiceNeedsReview] = useState(false);
+  const [invoiceRefreshed, setInvoiceRefreshed] = useState(false);
+  const [confirmAdditionalRecord, setConfirmAdditionalRecord] = useState(false);
+  const [confirmSharedCost, setConfirmSharedCost] = useState(false);
+  const [uncertainInvoiceSave, setUncertainInvoiceSave] = useState<InvoiceCreationRequest | null>(null);
+  const invoiceTriggerRef = useRef<HTMLButtonElement | null>(null);
   const [title, setTitle] = useState("");
   const [addMode, setAddMode] = useState<AddMaintenanceMode>("open");
   const [dueDate, setDueDate] = useState("");
@@ -263,6 +276,7 @@ export default function VehicleDetailPage() {
   const deleteTriggerRef = useRef<HTMLButtonElement | null>(null);
 
   const canAdd = useMemo(() => title.trim().length > 0, [title]);
+  const invoiceDraftId = invoiceDraft?.id;
 
   const openItems = useMemo(
     () =>
@@ -306,9 +320,9 @@ export default function VehicleDetailPage() {
       .eq("vehicle_id", vehicleId).eq("garage_id", vData.garage_id)
       .order("created_at", { ascending: false });
     if (maintenanceResult.error) throw maintenanceResult.error;
-    setItems((maintenanceResult.data ?? []) as MaintenanceRow[]);
-
-    return vData as VehicleRow;
+    const maintenance = (maintenanceResult.data ?? []) as MaintenanceRow[];
+    setItems(maintenance);
+    return { vehicle: vData as VehicleRow, maintenance };
   }
 
   async function openLinkedDocument(document: LinkedMaintenanceDocument) {
@@ -499,7 +513,7 @@ export default function VehicleDetailPage() {
         setUserId(setup.userId);
         setDisplayName(setup.displayName);
 
-        const currentVehicle = await loadAll();
+        const { vehicle: currentVehicle } = await loadAll();
         const { data: isOwner } = await supabase.rpc("is_garage_owner", {
           p_garage_id: currentVehicle.garage_id,
         });
@@ -517,9 +531,14 @@ export default function VehicleDetailPage() {
   useEffect(() => {
     if (!showAddItem) return;
 
-    const focusTimer = window.setTimeout(() => addTitleInputRef.current?.focus(), 0);
+    const focusTimer = window.setTimeout(() => {
+      if (invoiceDraftId) {
+        document.getElementById("add-maintenance-panel")?.scrollIntoView({ block: "start" });
+      }
+      addTitleInputRef.current?.focus();
+    }, 0);
     return () => window.clearTimeout(focusTimer);
-  }, [showAddItem]);
+  }, [showAddItem, invoiceDraftId]);
 
   const closeEdit = useCallback((restoreFocus = true) => {
     setEditingItem(null);
@@ -600,7 +619,12 @@ export default function VehicleDetailPage() {
   }, [completingItem, closeCompletion]);
 
   async function addItem() {
-    if (!vehicle || !userId || !canAdd || addingRef.current) return;
+    if (!vehicle || vehicle.id !== vehicleId || !userId || addingRef.current) return;
+    if (uncertainInvoiceSave) {
+      await submitInvoice(uncertainInvoiceSave, true);
+      return;
+    }
+    if (!canAdd || invoiceNeedsReview) return;
 
     setAddAnnouncement("");
     setAddError(null);
@@ -624,7 +648,7 @@ export default function VehicleDetailPage() {
       ? serviceProvider.trim() || null
       : null;
 
-    if (addMode === "completed" && !completedAt) {
+    if (addMode === "completed" && (!completedAt || completionDate > getLocalDateInputValue())) {
       setAddError("Choose a valid completion date.");
       return;
     }
@@ -642,6 +666,32 @@ export default function VehicleDetailPage() {
       notes: notes.trim() || null,
       created_by: userId,
     };
+
+    if (invoiceDraft) {
+      const { source, id } = invoiceDraft;
+      if (source.linkedItems.length && (!confirmAdditionalRecord || (payload.service_cost !== null && !confirmSharedCost))) {
+        setAddError("Confirm the additional record and any cost you entered for this service.");
+        return;
+      }
+      await submitInvoice({
+        p_maintenance_id: id,
+        p_garage_id: payload.garage_id,
+        p_vehicle_id: payload.vehicle_id,
+        p_document_id: source.review.document_id,
+        p_reviewed_at: source.review.reviewed_at,
+        p_expected_link_costs: invoiceLinkCosts(source),
+        p_title: payload.title,
+        p_completed_on: completionDate,
+        p_service_mileage: payload.service_mileage,
+        p_service_cost: payload.service_cost,
+        p_service_provider: payload.service_provider,
+        p_self_performed: payload.self_performed,
+        p_notes: payload.notes,
+        p_confirm_additional_record: confirmAdditionalRecord,
+        p_confirm_shared_cost: confirmSharedCost,
+      });
+      return;
+    }
 
     addingRef.current = true;
     setIsAdding(true);
@@ -661,6 +711,63 @@ export default function VehicleDetailPage() {
       closeAddPanel();
     } catch {
       setAddError("Could not confirm the save. Reload the page to check the list before trying again.");
+    } finally {
+      addingRef.current = false;
+      setIsAdding(false);
+    }
+  }
+
+  async function submitInvoice(request: InvoiceCreationRequest, retry = false) {
+    addingRef.current = true;
+    setIsAdding(true);
+    setAddAnnouncement("");
+    setAddError(null);
+    const uncertain = () => {
+      setUncertainInvoiceSave(request);
+      setAddError("Could not confirm the save. Retry the same save to check for a record before creating one.");
+    };
+    try {
+      if (retry) {
+        const { data, error } = await supabase.auth.getSession();
+        if (error || data.session?.user.id !== userId) {
+          setAddError("Sign in with the same account to verify this save.");
+          return;
+        }
+      }
+      const { data, error, status } = await createMaintenanceFromInvoice(request);
+      if (error?.code === "55P03") {
+        setAddError("Maintenance or invoice links are busy. Try again in a moment.");
+        return;
+      }
+      if (status === 0 || status >= 500 || (!error && (data?.length !== 1
+        || data[0].maintenance_item_id !== request.p_maintenance_id || typeof data[0].created !== "boolean"))) {
+        uncertain();
+        return;
+      }
+      if (error) {
+        if (retry) {
+          setAddError("This save could not be verified. Check the maintenance list and invoice links before starting another record.");
+        } else if (error.code === "P0001" && /^(Saved repair invoice unavailable|Invoice review changed|Invoice links or costs changed)/.test(error.message)) {
+          setInvoiceNeedsReview(true);
+          setAddError("The saved invoice or its links changed. Review the latest invoice before saving.");
+        } else {
+          setAddError(error.code === "42501"
+            ? "Your account no longer has permission to create maintenance for this invoice."
+            : error.code === "22023"
+              ? "Check the completion date, mileage, cost, and performer before retrying."
+              : "Could not create maintenance from this invoice. Check the invoice and try again.");
+        }
+        return;
+      }
+      const created = data?.[0]?.created;
+      const results = await Promise.allSettled([loadAll(), documentData.loadDocuments()]);
+      const refreshed = results.every((result) => result.status === "fulfilled" && result.value);
+      const message = created ? "Maintenance created and invoice linked." : "Previous save confirmed. The invoice was already linked.";
+      setAddAnnouncement(refreshed ? message : message + " Reload the page to update the lists.");
+      closeAddPanel(false);
+      window.requestAnimationFrame(() => document.getElementById("maintenance-add-result")?.focus());
+    } catch {
+      uncertain();
     } finally {
       addingRef.current = false;
       setIsAdding(false);
@@ -910,6 +1017,12 @@ export default function VehicleDetailPage() {
   }
 
   function resetAddForm() {
+    setInvoiceDraft(null);
+    setInvoiceNeedsReview(false);
+    setInvoiceRefreshed(false);
+    setConfirmAdditionalRecord(false);
+    setConfirmSharedCost(false);
+    setUncertainInvoiceSave(null);
     setTitle("");
     setAddMode("open");
     setDueDate("");
@@ -922,20 +1035,88 @@ export default function VehicleDetailPage() {
     setAddError(null);
   }
 
-  function closeAddPanel() {
+  function closeAddPanel(restoreFocus = true) {
+    const trigger = invoiceTriggerRef.current;
+    invoiceTriggerRef.current = null;
     setShowAddItem(false);
     resetAddForm();
-    window.requestAnimationFrame(() => addTriggerRef.current?.focus());
+    if (restoreFocus) {
+      window.requestAnimationFrame(() => {
+        (trigger?.isConnected && !trigger.disabled ? trigger : addTriggerRef.current)?.focus();
+      });
+    }
+  }
+
+  function cancelAddPanel() {
+    if (addingRef.current) return;
+    if (uncertainInvoiceSave && !window.confirm("Close this draft? Check the maintenance list and invoice links before creating another record.")) return;
+    closeAddPanel();
   }
 
   function toggleAddPanel() {
     if (showAddItem) {
-      closeAddPanel();
+      cancelAddPanel();
       return;
     }
 
     resetAddForm();
     setShowAddItem(true);
+  }
+
+  function openInvoiceDraft(source: InvoiceSource, trigger: HTMLButtonElement) {
+    if (addingRef.current) return;
+    if (uncertainInvoiceSave) {
+      document.getElementById("add-maintenance-panel")?.scrollIntoView({ block: "start" });
+      return;
+    }
+    if (showAddItem && !window.confirm("Replace the current maintenance draft with details from this invoice?")) return;
+    const defaults = invoiceCreationDefaults(source);
+    const id = createUuidV4();
+    resetAddForm();
+    setAddAnnouncement("");
+    invoiceTriggerRef.current = trigger;
+    setInvoiceDraft({ id, source });
+    setConfirmAdditionalRecord(source.linkedItems.length > 0);
+    setAddMode("completed");
+    setTitle(defaults.title);
+    setCompletionDate(defaults.date);
+    setServiceMileage(defaults.mileage);
+    setServiceCost(defaults.cost);
+    setServiceProvider(defaults.provider);
+    setNotes(defaults.notes);
+    setShowAddItem(true);
+  }
+
+  async function refreshInvoiceDraft() {
+    if (!invoiceDraft || addingRef.current) return;
+    addingRef.current = true;
+    setIsAdding(true);
+    setAddError(null);
+    try {
+      const [{ maintenance }, snapshot] = await Promise.all([loadAll(), documentData.loadDocuments()]);
+      if (!snapshot) throw new Error("Missing document snapshot");
+      const id = invoiceDraft.source.review.document_id;
+      const document = snapshot.documents.find((doc) => doc.id === id);
+      const review = snapshot.reviewsByDocumentId[id];
+      if (!document || review?.document_type !== "repair_invoice") {
+        setAddError("The saved repair invoice is no longer available. Your draft is still here.");
+        return;
+      }
+      const ids = new Set(snapshot.links.filter((link) => link.document_id === id).map((link) => link.maintenance_item_id));
+      const linkedItems = maintenance.filter((item) => ids.has(item.id));
+      if (linkedItems.length !== ids.size) throw new Error("Incomplete link snapshot");
+      setInvoiceDraft({ ...invoiceDraft, source: { filename: document.filename, review, linkedItems } });
+      setConfirmAdditionalRecord(false);
+      setConfirmSharedCost(false);
+      setInvoiceRefreshed(true);
+      setInvoiceNeedsReview(false);
+      window.requestAnimationFrame(() => document.getElementById("latest-invoice-details")?.focus());
+    } catch {
+      setAddError("Could not refresh the invoice. Try again. Your draft has been kept.");
+    } finally {
+      addingRef.current = false;
+      setIsAdding(false);
+    }
   }
 
   if (loading) {
@@ -959,6 +1140,9 @@ export default function VehicleDetailPage() {
 
   const editInvoice = maintenanceInvoiceAssistance(editingItem, "edit");
   const completionInvoice = maintenanceInvoiceAssistance(completingItem, "complete");
+  const invoiceSource = invoiceDraft?.source;
+  const latestInvoice = invoiceRefreshed && invoiceSource ? getInvoiceValues(invoiceSource.review) : null;
+  const sharedInvoice = !!invoiceSource?.linkedItems.length;
 
   return (
     <AppShell authenticated displayName={displayName} contentWidth="narrow">
@@ -1002,129 +1186,165 @@ export default function VehicleDetailPage() {
           </Button>
         </div>
 
-        <span className={styles.srOnly} role="status" aria-live="polite">
+        <p id="maintenance-add-result" className={addAnnouncement ? styles.panelDescription : styles.srOnly}
+          role="status" tabIndex={addAnnouncement ? -1 : undefined}>
           {addAnnouncement}
-        </span>
+        </p>
 
         {showAddItem ? (
           <Card id="add-maintenance-panel" tone="subtle" padding="lg" className={styles.addPanel}>
-            <h3 className={styles.panelTitle}>Add maintenance item</h3>
+            <h3 className={styles.panelTitle}>{invoiceSource ? "Create completed maintenance" : "Add maintenance item"}</h3>
             <p className={styles.panelDescription}>
-              Plan future work or record maintenance that is already complete.
+              {invoiceSource ? <>From <strong>{invoiceSource.filename}</strong>. The original invoice will be linked.</>
+                : "Plan future work or record maintenance that is already complete."}
             </p>
+            {latestInvoice ? (
+              <div className={styles.panelDescription} id="latest-invoice-details" tabIndex={-1}>
+                <strong>Latest saved invoice. Review it before saving. Your form values were kept.</strong>
+                <div>{[
+                  latestInvoice.date && formatInvoiceDate(latestInvoice.date),
+                  latestInvoice.mileage !== null && `${latestInvoice.mileage.toLocaleString()} mi`,
+                  latestInvoice.provider,
+                  latestInvoice.total !== null && serviceCostFormat.format(latestInvoice.total),
+                ].filter(Boolean).join(" · ") || "No saved date, mileage, provider, or total."}</div>
+                {invoiceSource?.review.completed_work.length ? (
+                  <ul>{invoiceSource.review.completed_work.map((entry, i) => <li key={i}>{entry}</li>)}</ul>
+                ) : null}
+              </div>
+            ) : null}
+            {invoiceDraft && sharedInvoice ? (
+              <SharedInvoiceCostWarning source={invoiceDraft.source} targetId={invoiceDraft.id} joining
+                summary="This invoice already has linked maintenance. Check the recorded costs." />
+            ) : null}
 
             <form onSubmit={submitAddItem}>
-              <fieldset className={styles.modeFieldset}>
-                <legend className={styles.modeLegend}>Maintenance status</legend>
-                <div className={styles.modeOptions}>
-                  <label className={styles.modeChoice}>
-                    <input
-                      type="radio"
-                      name="add-maintenance-mode"
-                      value="open"
-                      checked={addMode === "open"}
-                      onChange={() => {
-                        setAddMode("open");
-                        setAddError(null);
-                      }}
-                      className={styles.modeInput}
-                    />
-                    <span className={styles.modeChoiceText}>Open</span>
-                  </label>
-                  <label className={styles.modeChoice}>
-                    <input
-                      type="radio"
-                      name="add-maintenance-mode"
-                      value="completed"
-                      checked={addMode === "completed"}
-                      onChange={() => {
-                        setAddMode("completed");
-                        setCompletionDate((current) => current || getLocalDateInputValue());
-                        setAddError(null);
-                      }}
-                      className={styles.modeInput}
-                    />
-                    <span className={styles.modeChoiceText}>Already completed</span>
-                  </label>
-                </div>
-              </fieldset>
+              <fieldset className={styles.addFields} disabled={isAdding || !!uncertainInvoiceSave}>
+                {!invoiceSource ? <fieldset className={styles.modeFieldset}>
+                  <legend className={styles.modeLegend}>Maintenance status</legend>
+                  <div className={styles.modeOptions}>
+                    <label className={styles.modeChoice}>
+                      <input
+                        type="radio"
+                        name="add-maintenance-mode"
+                        value="open"
+                        checked={addMode === "open"}
+                        onChange={() => {
+                          setAddMode("open");
+                          setAddError(null);
+                        }}
+                        className={styles.modeInput}
+                      />
+                      <span className={styles.modeChoiceText}>Open</span>
+                    </label>
+                    <label className={styles.modeChoice}>
+                      <input
+                        type="radio"
+                        name="add-maintenance-mode"
+                        value="completed"
+                        checked={addMode === "completed"}
+                        onChange={() => {
+                          setAddMode("completed");
+                          setCompletionDate((current) => current || getLocalDateInputValue());
+                          setAddError(null);
+                        }}
+                        className={styles.modeInput}
+                      />
+                      <span className={styles.modeChoiceText}>Already completed</span>
+                    </label>
+                  </div>
+                </fieldset> : null}
 
-              <div className={styles.formGrid}>
-                <label className={styles.label}>
-                  Title
-                  <input
-                    ref={addTitleInputRef}
-                    required
-                    value={title}
-                    onChange={(event) => setTitle(event.target.value)}
-                    placeholder="Oil change, brake fluid, inspection…"
-                    className={styles.input}
-                  />
-                </label>
-
-                {addMode === "open" ? (
+                <div className={styles.formGrid}>
                   <label className={styles.label}>
-                    Due date <span className={styles.optional}>(optional)</span>
+                    Title
                     <input
-                      type="date"
-                      value={dueDate}
-                      onChange={(event) => setDueDate(event.target.value)}
+                      ref={addTitleInputRef}
+                      required
+                      value={title}
+                      onChange={(event) => setTitle(event.target.value)}
+                      placeholder="Oil change, brake fluid, inspection…"
                       className={styles.input}
                     />
                   </label>
-                ) : (
-                  <>
+
+                  {addMode === "open" ? (
                     <label className={styles.label}>
-                      Completion date
+                      Due date <span className={styles.optional}>(optional)</span>
                       <input
-                        required
                         type="date"
-                        value={completionDate}
-                        max={getLocalDateInputValue()}
-                        onChange={(event) => setCompletionDate(event.target.value)}
+                        value={dueDate}
+                        onChange={(event) => setDueDate(event.target.value)}
                         className={styles.input}
                       />
                     </label>
+                  ) : (
+                    <>
+                      <label className={styles.label}>
+                        Completion date
+                        <input
+                          required
+                          type="date"
+                          value={completionDate}
+                          max={getLocalDateInputValue()}
+                          onChange={(event) => setCompletionDate(event.target.value)}
+                          className={styles.input}
+                        />
+                      </label>
 
-                    <label className={styles.label}>
-                      Service mileage <span className={styles.optional}>(optional)</span>
-                      <input
-                        type="number"
-                        inputMode="numeric"
-                        min="0"
-                        max={MAX_POSTGRES_INTEGER}
-                        step="1"
-                        value={serviceMileage}
-                        onChange={(event) => setServiceMileage(event.target.value)}
-                        className={styles.input}
+                      <label className={styles.label}>
+                        Service mileage <span className={styles.optional}>(optional)</span>
+                        <input
+                          type="number"
+                          inputMode="numeric"
+                          min="0"
+                          max={MAX_POSTGRES_INTEGER}
+                          step="1"
+                          value={serviceMileage}
+                          onChange={(event) => setServiceMileage(event.target.value)}
+                          className={styles.input}
+                        />
+                      </label>
+
+                      <ServiceCostField
+                        value={serviceCost}
+                        onChange={(value) => { setServiceCost(value); setConfirmSharedCost(false); }}
+                        disabled={isAdding}
                       />
-                    </label>
+                      {sharedInvoice && serviceCost.trim() ? (
+                        <label className={styles.selfPerformedChoice}>
+                          <input type="checkbox" checked={confirmSharedCost}
+                            onChange={(event) => setConfirmSharedCost(event.target.checked)} required />
+                          This amount applies to this service.
+                        </label>
+                      ) : null}
 
-                    <ServiceCostField
-                      value={serviceCost}
-                      onChange={setServiceCost}
-                      disabled={isAdding}
+                      <PerformerFields
+                        provider={serviceProvider}
+                        selfPerformed={selfPerformed}
+                        onProviderChange={setServiceProvider}
+                        onSelfPerformedChange={setSelfPerformed}
+                      />
+                    </>
+                  )}
+
+                  <label className={`${styles.label} ${styles.fieldFull}`}>
+                    Notes <span className={styles.optional}>(optional)</span>
+                    <textarea
+                      value={notes}
+                      onChange={(event) => setNotes(event.target.value)}
+                      placeholder="Parts used, torque specs, or anything worth remembering"
+                      className={styles.textarea}
                     />
-
-                    <PerformerFields
-                      provider={serviceProvider}
-                      selfPerformed={selfPerformed}
-                      onProviderChange={setServiceProvider}
-                      onSelfPerformedChange={setSelfPerformed}
-                    />
-                  </>
-                )}
-
-                <label className={`${styles.label} ${styles.fieldFull}`}>
-                  Notes <span className={styles.optional}>(optional)</span>
-                  <textarea
-                    value={notes}
-                    onChange={(event) => setNotes(event.target.value)}
-                    placeholder="Parts used, torque specs, or anything worth remembering"
-                    className={styles.textarea}
-                  />
-                </label>
-              </div>
+                  </label>
+                </div>
+                {sharedInvoice && invoiceRefreshed ? (
+                  <label className={styles.selfPerformedChoice}>
+                    <input type="checkbox" checked={confirmAdditionalRecord}
+                      onChange={(event) => setConfirmAdditionalRecord(event.target.checked)} required />
+                    Create another maintenance record from this invoice.
+                  </label>
+                ) : null}
+              </fieldset>
 
               {addError ? (
                 <p role="alert" className={styles.formError}>
@@ -1133,12 +1353,19 @@ export default function VehicleDetailPage() {
               ) : null}
 
               <div className={styles.formActions}>
-                <Button variant="ghost" onClick={closeAddPanel} disabled={isAdding}>
+                <Button variant="ghost" onClick={cancelAddPanel} disabled={isAdding}>
                   Cancel
                 </Button>
-                <Button type="submit" variant="primary" disabled={!canAdd || isAdding}>
-                  {isAdding ? "Adding…" : "Add maintenance item"}
-                </Button>
+                {invoiceNeedsReview ? (
+                  <Button variant="primary" onClick={() => void refreshInvoiceDraft()} disabled={isAdding}>
+                    {isAdding ? "Refreshing…" : "Review latest invoice"}
+                  </Button>
+                ) : (
+                  <Button type="submit" variant="primary" disabled={isAdding || (!canAdd && !uncertainInvoiceSave)}>
+                    {isAdding ? "Saving…" : uncertainInvoiceSave ? "Retry same save"
+                      : invoiceSource ? "Create maintenance & link" : "Add maintenance item"}
+                  </Button>
+                )}
               </div>
             </form>
           </Card>
@@ -1233,6 +1460,7 @@ export default function VehicleDetailPage() {
           documentData={documentData}
           isGarageOwner={ownedGarageId === vehicle.garage_id}
           onMaintenanceDataChange={async () => { await loadAll(); }}
+          onCreateMaintenance={openInvoiceDraft}
         />
       ) : null}
 

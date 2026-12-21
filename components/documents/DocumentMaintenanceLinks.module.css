@@ -13,6 +13,11 @@
 .headingRow {
   justify-content: space-between;
   gap: var(--space-3);
+  flex-wrap: wrap;
+}
+
+.headingRow > .linkedActions {
+  flex: 0 1 auto;
 }
 
 .heading {
@@ -227,8 +232,7 @@
     align-self: stretch;
   }
 
-  .linkedActions > button,
-  .headingRow > button {
+  .linkedActions > button {
     min-height: 2.75rem;
   }
 

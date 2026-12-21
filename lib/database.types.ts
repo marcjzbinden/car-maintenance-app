@@ -384,6 +384,29 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      create_completed_maintenance_from_invoice: {
+        Args: {
+          p_completed_on: string
+          p_confirm_additional_record?: boolean
+          p_confirm_shared_cost?: boolean
+          p_document_id: string
+          p_expected_link_costs: Json
+          p_garage_id: string
+          p_maintenance_id: string
+          p_notes: string
+          p_reviewed_at: string
+          p_self_performed: boolean
+          p_service_cost: number
+          p_service_mileage: number
+          p_service_provider: string
+          p_title: string
+          p_vehicle_id: string
+        }
+        Returns: {
+          created: boolean
+          maintenance_item_id: string
+        }[]
+      }
       ensure_user_setup: { Args: never; Returns: string }
       is_garage_member: { Args: { p_garage_id: string }; Returns: boolean }
       is_garage_owner: { Args: { p_garage_id: string }; Returns: boolean }

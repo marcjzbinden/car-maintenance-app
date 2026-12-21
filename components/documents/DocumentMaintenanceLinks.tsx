@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { type MouseEvent, useRef, useState } from "react";
 import { Button, Card, StatusBadge } from "@/components/ui";
 import type { Tables } from "@/lib/database.types";
 import { completedAtToLocalDateInput } from "@/lib/maintenanceDates";
@@ -22,6 +22,7 @@ type Props = {
   onDocumentRelationshipsChanged: () => Promise<boolean>;
   onMaintenanceDataChanged: () => Promise<void>;
   onAnnounce: (message: string) => void;
+  onCreateMaintenance?: (source: InvoiceSource, trigger: HTMLButtonElement) => void;
 };
 
 function itemContext(item: MaintenanceInvoiceItem) {
@@ -31,7 +32,7 @@ function itemContext(item: MaintenanceInvoiceItem) {
 
 export function DocumentMaintenanceLinks({
   garageId, vehicleId, filename, review, maintenanceItems, links,
-  onDocumentRelationshipsChanged, onMaintenanceDataChanged, onAnnounce,
+  onDocumentRelationshipsChanged, onMaintenanceDataChanged, onAnnounce, onCreateMaintenance,
 }: Props) {
   const documentId = review.document_id;
   const [chooser, setChooser] = useState(false);
@@ -52,6 +53,10 @@ export function DocumentMaintenanceLinks({
     return (a.due_date ?? "9999").localeCompare(b.due_date ?? "9999") || b.created_at.localeCompare(a.created_at);
   });
   const source: InvoiceSource = { filename, review, linkedItems };
+
+  function createMaintenance(event: MouseEvent<HTMLButtonElement>) {
+    onCreateMaintenance?.(source, event.currentTarget);
+  }
 
   function close() {
     setChooser(false);
@@ -167,11 +172,19 @@ export function DocumentMaintenanceLinks({
           <h4 className={styles.title}>Linked maintenance</h4>
           <StatusBadge tone="neutral">{linkedItems.length}</StatusBadge>
         </div>
-        <Button size="sm" variant="secondary" disabled={busy} aria-expanded={chooser}
-          aria-controls={"maintenance-link-chooser-" + documentId}
-          onClick={() => { close(); if (!chooser) setChooser(true); }}>
-          {chooser ? "Close" : "Link maintenance"}
-        </Button>
+        <div className={styles.linkedActions}>
+          <Button size="sm" variant="secondary" disabled={busy} aria-expanded={chooser}
+            aria-controls={"maintenance-link-chooser-" + documentId}
+            onClick={() => { close(); if (!chooser) setChooser(true); }}>
+            {chooser ? "Close" : "Link existing maintenance"}
+          </Button>
+          {onCreateMaintenance ? (
+            <Button size="sm" variant="secondary" disabled={busy || linkedItems.length !== links.length}
+              aria-controls="add-maintenance-panel" onClick={createMaintenance}>
+              {linkedItems.length ? "Create another maintenance record" : "Create maintenance record"}
+            </Button>
+          ) : null}
+        </div>
       </div>
       {linkedItems.length ? (
         <ul className={styles.linkedList}>
