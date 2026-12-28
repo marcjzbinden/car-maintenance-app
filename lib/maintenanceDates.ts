@@ -1,3 +1,11 @@
+export function getStatus(item: { completed_at: string | null; due_date: string | null }, now = new Date()) {
+  if (item.completed_at) return "completed";
+  if (!item.due_date) return "unscheduled";
+  if (item.due_date < getLocalDateInputValue(now)) return "overdue";
+  const limit = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 30, 12);
+  return item.due_date <= getLocalDateInputValue(limit) ? "upcoming" : "open";
+}
+
 const DATE_ONLY_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
 
 function padDatePart(value: number) {
@@ -37,4 +45,27 @@ export function dateOnlyToNoonUtc(value: string) {
   }
 
   return date.toISOString();
+}
+
+export function formatDateOnly(value: string) {
+  const date = new Date(`${value}T00:00:00Z`);
+  if (Number.isNaN(date.getTime())) return value;
+
+  return new Intl.DateTimeFormat(undefined, {
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+    timeZone: "UTC",
+  }).format(date);
+}
+
+export function formatCompletedDate(value: string) {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+
+  return new Intl.DateTimeFormat(undefined, {
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+  }).format(date);
 }

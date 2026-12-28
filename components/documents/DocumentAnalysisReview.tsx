@@ -1,5 +1,5 @@
 import type { ChangeEvent, FormEvent } from "react";
-import { useEffect, useId, useRef } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Button, Card, StatusBadge } from "@/components/ui";
 import type { Tables } from "@/lib/database.types";
 import type {
@@ -41,17 +41,6 @@ function formatDateOnly(value: string | null) {
   }).format(date);
 }
 
-function formatTimestamp(value: string) {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-
-  return new Intl.DateTimeFormat(undefined, {
-    year: "numeric",
-    month: "short",
-    day: "numeric",
-  }).format(date);
-}
-
 function formatNumber(value: number | null, maximumFractionDigits = 0) {
   if (value === null) return "Not recorded";
   return new Intl.NumberFormat(undefined, { maximumFractionDigits }).format(value);
@@ -68,75 +57,59 @@ function formatUsd(value: number | null) {
   }).format(value);
 }
 
+const primaryFields: Record<string, readonly string[]> = {
+  repair_invoice: ["provider", "mileage", "total_cost", "completed_work", "recommendations"],
+  registration: ["expiration_date"],
+  inspection: ["expiration_date", "mileage", "provider"],
+  insurance: ["expiration_date", "provider"],
+};
+
 function ReviewFields({
   values,
+  proposal = false,
 }: {
+  proposal?: boolean;
   values: Omit<SavedDocumentReview, "document_id" | "reviewed_at" | "reviewed_by">;
 }) {
+  const primary = primaryFields[values.document_type] ?? [];
+  const fields = [
+    // The library row already displays the saved type and date.
+    ...(proposal ? [
+      { key: "document_type", label: "Document type", text: documentTypeLabels[values.document_type as AnalysisDocumentType] },
+      { key: "document_date", label: "Document date", text: values.document_date && formatDateOnly(values.document_date) },
+    ] : []),
+    { key: "expiration_date", label: "Expiration date", text: values.expiration_date && formatDateOnly(values.expiration_date) },
+    { key: "mileage", label: "Mileage", text: values.mileage !== null && formatNumber(values.mileage) },
+    { key: "provider", label: "Provider", text: values.provider },
+    { key: "total_cost", label: "Total", text: values.total_cost !== null && formatUsd(values.total_cost) },
+  ].filter((field) => field.text);
+  const priority = ["document_type", "document_date", ...primary];
+  const rank = (key: string) => priority.includes(key) ? priority.indexOf(key) : priority.length;
+
   return (
     <>
-      <dl className={styles.fields}>
-        <div className={styles.field}>
-          <dt>Document type</dt>
-          <dd>{documentTypeLabels[values.document_type as AnalysisDocumentType]}</dd>
+      {fields.length > 0 && (
+        <dl className={styles.fields}>
+          {fields.sort((a, b) => rank(a.key) - rank(b.key)).map(({ key, label, text }) => (
+            <div key={key} className={styles.field}>
+              <dt>{label}</dt>
+              <dd>{text}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
+      {(values.completed_work.length > 0 || values.recommendations.length > 0) && (
+        <div className={styles.lists}>
+          <ReviewList title="Completed work" items={values.completed_work} />
+          <ReviewList title="Recommendations / deferred work" items={values.recommendations} />
         </div>
-        <div className={styles.field}>
-          <dt>Document / service date</dt>
-          <dd>{formatDateOnly(values.document_date)}</dd>
-        </div>
-        <div className={styles.field}>
-          <dt>Expiration date</dt>
-          <dd>{formatDateOnly(values.expiration_date)}</dd>
-        </div>
-        <div className={styles.field}>
-          <dt>Mileage</dt>
-          <dd>{formatNumber(values.mileage)}</dd>
-        </div>
-        <div className={styles.field}>
-          <dt>Provider / shop</dt>
-          <dd>{values.provider ?? "Not recorded"}</dd>
-        </div>
-        <div className={styles.field}>
-          <dt>Total</dt>
-          <dd>{formatUsd(values.total_cost)}</dd>
-        </div>
-      </dl>
-
-      <div className={styles.lists}>
-        <ReviewList title="Completed work" items={values.completed_work} />
-        <ReviewList
-          title="Recommendations / deferred work"
-          items={values.recommendations}
-        />
-      </div>
+      )}
     </>
   );
 }
 
-export function SavedDocumentReview({
-  review,
-  isEditing,
-  onEdit,
-}: {
-  review: SavedDocumentReview;
-  isEditing: boolean;
-  onEdit: () => void;
-}) {
-  return (
-    <Card tone="subtle" padding="md" className={styles.savedReview}>
-      <div className={styles.headingWithAction}>
-        <div className={styles.heading}>
-          <StatusBadge tone="success">Reviewed</StatusBadge>
-          <p className={styles.metadata}>Reviewed {formatTimestamp(review.reviewed_at)}</p>
-        </div>
-        <Button size="sm" variant="secondary" disabled={isEditing} onClick={onEdit}>
-          {isEditing ? "Editing review" : "Edit review"}
-        </Button>
-      </div>
-
-      <ReviewFields values={review} />
-    </Card>
-  );
+export function SavedDocumentReview({ review }: { review: SavedDocumentReview }) {
+  return <ReviewFields values={review} />;
 }
 
 export function DocumentAnalysisProposal({
@@ -170,7 +143,7 @@ export function DocumentAnalysisProposal({
         </div>
       </div>
 
-      <ReviewFields values={analysis} />
+      <ReviewFields values={analysis} proposal />
       {supportingEvidence ? (
         <p className={styles.evidence}>
           Date source: {supportingEvidence}
@@ -208,6 +181,12 @@ export function DocumentReviewForm({
     draft.document_date || null,
     evidence,
   );
+
+  const [more, setMore] = useState(false);
+  const primary = primaryFields[draft.document_type] ?? [];
+  function visible(field: "expiration_date" | "provider" | "mileage" | "total_cost" | "completed_work" | "recommendations") {
+    return more || primary.includes(field) || draft[field].length > 0;
+  }
 
   function updateList(
     field: "completed_work" | "recommendations",
@@ -255,6 +234,10 @@ export function DocumentReviewForm({
       </p>
 
       <form onSubmit={onSubmit}>
+        <Button size="sm" variant="ghost" aria-expanded={more} disabled={isSaving}
+          onClick={() => setMore(!more)}>
+          {more ? "Hide unused fields" : "Show additional fields"}
+        </Button>
         <div className={styles.formGrid}>
           <label className={styles.label}>
             Document type
@@ -288,76 +271,88 @@ export function DocumentReviewForm({
             ) : null}
           </label>
 
-          <label className={styles.label}>
-            Expiration date
-            <input
-              type="date"
-              value={draft.expiration_date}
-              disabled={isSaving}
-              className={styles.input}
-              onChange={updateField("expiration_date")}
-            />
-          </label>
+          {visible("expiration_date") && (
+            <label className={styles.label}>
+              Expiration date
+              <input
+                type="date"
+                value={draft.expiration_date}
+                disabled={isSaving}
+                className={styles.input}
+                onChange={updateField("expiration_date")}
+              />
+            </label>
+          )}
 
-          <label className={styles.label}>
-            Mileage
-            <input
-              type="number"
-              inputMode="numeric"
-              min="0"
-              max="2147483647"
-              step="1"
-              value={draft.mileage}
-              disabled={isSaving}
-              className={styles.input}
-              onChange={updateField("mileage")}
-            />
-          </label>
+          {visible("mileage") && (
+            <label className={styles.label}>
+              Mileage
+              <input
+                type="number"
+                inputMode="numeric"
+                min="0"
+                max="2147483647"
+                step="1"
+                value={draft.mileage}
+                disabled={isSaving}
+                className={styles.input}
+                onChange={updateField("mileage")}
+              />
+            </label>
+          )}
 
-          <label className={styles.label}>
-            Provider / shop
-            <input
-              value={draft.provider}
-              disabled={isSaving}
-              className={styles.input}
-              onChange={updateField("provider")}
-            />
-          </label>
+          {visible("provider") && (
+            <label className={styles.label}>
+              Provider / shop
+              <input
+                value={draft.provider}
+                disabled={isSaving}
+                className={styles.input}
+                onChange={updateField("provider")}
+              />
+            </label>
+          )}
 
-          <label className={styles.label}>
-            Total cost (USD)
-            <input
-              type="number"
-              inputMode="decimal"
-              min="0"
-              max="9999999999.99"
-              step="0.01"
-              value={draft.total_cost}
-              disabled={isSaving}
-              className={styles.input}
-              onChange={updateField("total_cost")}
-            />
-          </label>
+          {visible("total_cost") && (
+            <label className={styles.label}>
+              Total cost (USD)
+              <input
+                type="number"
+                inputMode="decimal"
+                min="0"
+                max="9999999999.99"
+                step="0.01"
+                value={draft.total_cost}
+                disabled={isSaving}
+                className={styles.input}
+                onChange={updateField("total_cost")}
+              />
+            </label>
+          )}
         </div>
 
-        <EditableReviewList
-          title="Completed work"
-          singularLabel="completed-work item"
-          items={draft.completed_work}
-          disabled={isSaving}
-          onChange={(index, value) => updateList("completed_work", index, value)}
-          onRemove={(index) => removeListItem("completed_work", index)}
-          onAdd={() => addListItem("completed_work")}
-        />
-        <EditableReviewList
-          title="Recommendations / deferred work"
-          singularLabel="recommendation"
-          items={draft.recommendations}
-          disabled={isSaving}
-          onChange={(index, value) => updateList("recommendations", index, value)}
-          onRemove={(index) => removeListItem("recommendations", index)}
-          onAdd={() => addListItem("recommendations")}
-        />
+        {visible("completed_work") && (
+          <EditableReviewList
+            title="Completed work"
+            singularLabel="completed-work item"
+            items={draft.completed_work}
+            disabled={isSaving}
+            onChange={(index, value) => updateList("completed_work", index, value)}
+            onRemove={(index) => removeListItem("completed_work", index)}
+            onAdd={() => addListItem("completed_work")}
+          />
+        )}
+        {visible("recommendations") && (
+          <EditableReviewList
+            title="Recommendations / deferred work"
+            singularLabel="recommendation"
+            items={draft.recommendations}
+            disabled={isSaving}
+            onChange={(index, value) => updateList("recommendations", index, value)}
+            onRemove={(index) => removeListItem("recommendations", index)}
+            onAdd={() => addListItem("recommendations")}
+          />
+        )}
 
         {error ? (
           <p className={styles.formError} role="alert">
@@ -442,18 +437,15 @@ function EditableReviewList({
 }
 
 function ReviewList({ title, items }: { title: string; items: string[] }) {
+  if (!items.length) return null;
   return (
     <div>
       <h5 className={styles.listTitle}>{title}</h5>
-      {items.length > 0 ? (
-        <ul className={styles.list}>
-          {items.map((item, index) => (
-            <li key={`${index}-${item}`}>{item}</li>
-          ))}
-        </ul>
-      ) : (
-        <p className={styles.emptyValue}>None recorded</p>
-      )}
+      <ul className={styles.list}>
+        {items.map((item, index) => (
+          <li key={index}>{item}</li>
+        ))}
+      </ul>
     </div>
   );
 }

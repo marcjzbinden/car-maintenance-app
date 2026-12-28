@@ -1,9 +1,11 @@
 "use client";
 
-import { type MouseEvent, useRef, useState } from "react";
-import { Button, Card, StatusBadge } from "@/components/ui";
+import { useRef, useState } from "react";
+import { ActionMenu } from "@/components/ui/ActionMenu";
+import { ensureMaintenanceLink } from "@/lib/maintenanceDocumentLink";
+import { Button } from "@/components/ui";
 import type { Tables } from "@/lib/database.types";
-import { completedAtToLocalDateInput } from "@/lib/maintenanceDates";
+import { completedAtToLocalDateInput, formatCompletedDate, formatDateOnly } from "@/lib/maintenanceDates";
 import {
   checkInvoiceEvidence, invoiceMaintenancePatch, saveMaintenanceDetails,
   type InvoiceSource, type MaintenanceInvoiceItem, type ServiceDetails,
@@ -16,25 +18,31 @@ type Props = {
   garageId: string;
   vehicleId: string;
   filename: string;
-  review: Tables<"vehicle_document_reviews">;
+  documentId: string;
+  review?: Tables<"vehicle_document_reviews">;
   maintenanceItems: MaintenanceInvoiceItem[];
   links: Tables<"maintenance_item_documents">[];
   onDocumentRelationshipsChanged: () => Promise<boolean>;
   onMaintenanceDataChanged: () => Promise<void>;
   onAnnounce: (message: string) => void;
+  onRevealMaintenance: (item: MaintenanceInvoiceItem) => void;
   onCreateMaintenance?: (source: InvoiceSource, trigger: HTMLButtonElement) => void;
 };
 
 function itemContext(item: MaintenanceInvoiceItem) {
-  if (item.completed_at) return "Completed " + completedAtToLocalDateInput(item.completed_at);
-  return item.due_date ? "Due " + item.due_date : "No due date";
+  const date = item.completed_at ? "Completed " + formatCompletedDate(item.completed_at)
+    : item.due_date ? "Open \u00b7 Due " + formatDateOnly(item.due_date) : "Open \u00b7 No due date";
+  return item.service_mileage === null ? date : date + " \u00b7 " + item.service_mileage.toLocaleString() + " mi";
 }
 
 export function DocumentMaintenanceLinks({
-  garageId, vehicleId, filename, review, maintenanceItems, links,
-  onDocumentRelationshipsChanged, onMaintenanceDataChanged, onAnnounce, onCreateMaintenance,
+  garageId, vehicleId, filename, documentId, review, maintenanceItems, links,
+  onDocumentRelationshipsChanged, onMaintenanceDataChanged, onAnnounce, onRevealMaintenance, onCreateMaintenance,
 }: Props) {
-  const documentId = review.document_id;
+  const [limit, setLimit] = useState(50);
+  const [search, setSearch] = useState("");
+  const searchRef = useRef<HTMLInputElement>(null);
+  const [returnFocus, setReturnFocus] = useState<HTMLButtonElement | null>(null);
   const [chooser, setChooser] = useState(false);
   const [target, setTarget] = useState<MaintenanceInvoiceItem | null>(null);
   const [showLinkDetails, setShowLinkDetails] = useState(false);
@@ -47,24 +55,29 @@ export function DocumentMaintenanceLinks({
   if (linkedInChooser && target) linkedIds.add(target.id);
   const available = maintenanceItems.filter((item) => item.vehicle_id === vehicleId && item.garage_id === garageId);
   const linkedItems = available.filter((item) => linkedIds.has(item.id));
-  const sorted = [...available].sort((a, b) => {
-    if (a.completed_at && b.completed_at) return b.completed_at.localeCompare(a.completed_at);
+  const sorted = (chooser ? [...available] : []).sort((a, b) => {
+    if (a.completed_at && b.completed_at) return b.completed_at.localeCompare(a.completed_at) || a.id.localeCompare(b.id);
     if (a.completed_at || b.completed_at) return a.completed_at ? 1 : -1;
-    return (a.due_date ?? "9999").localeCompare(b.due_date ?? "9999") || b.created_at.localeCompare(a.created_at);
+    return (a.due_date ?? "9999").localeCompare(b.due_date ?? "9999") || b.created_at.localeCompare(a.created_at) || a.id.localeCompare(b.id);
   });
-  const source: InvoiceSource = { filename, review, linkedItems };
-
-  function createMaintenance(event: MouseEvent<HTMLButtonElement>) {
-    onCreateMaintenance?.(source, event.currentTarget);
-  }
+  const source = review && review.document_id === documentId && review.document_type === "repair_invoice" ? { filename, review, linkedItems } : undefined;
+  const matches = sorted.filter((item) =>
+    (item.title + " " + itemContext(item)).toLowerCase().includes(search.trim().toLowerCase()));
 
   function close() {
+    setSearch("");
+    setLimit(50);
     setChooser(false);
     setTarget(null);
     setShowLinkDetails(false);
     setLinkedInChooser(false);
     setApplyTo(null);
     setError(null);
+    setReturnFocus(null);
+    requestAnimationFrame(() => {
+      const fallback = document.getElementById("links-" + documentId)?.querySelector("button");
+      (returnFocus?.isConnected ? returnFocus : fallback)?.focus({ preventScroll: true });
+    });
   }
 
   async function refresh() {
@@ -85,22 +98,29 @@ export function DocumentMaintenanceLinks({
     let inserted = false;
     try {
       if (createLink) {
-        const { error: linkError } = await supabase.from("maintenance_item_documents").insert({
+        const result = await ensureMaintenanceLink({
           document_id: documentId, maintenance_item_id: item.id, vehicle_id: vehicleId,
         });
-        if (linkError) {
-          report(linkError.code === "23505" ? "This maintenance item is already linked." : linkError.message);
+        if (result === "unconfirmed") {
+          report("Could not confirm this link. Retry with the same maintenance item.");
+          return;
+        }
+        if (result === "verified" && details) {
+          await refresh();
+          close();
+          report("Link verified. No maintenance values changed. Choose Apply invoice details to review them again.");
           return;
         }
         inserted = true;
         setLinkedInChooser(true);
       }
 
-      if (details) {
+      if (details && invoice) {
         const patch = invoiceMaintenancePatch(details);
         const freshnessError = await checkInvoiceEvidence(item, [invoice.review]);
         const updateError = freshnessError ?? (await saveMaintenanceDetails(item, patch)).error;
         if (updateError) {
+          if (inserted) await refresh();
           report((inserted ? "Document linked, but maintenance details were not updated. "
             : "Maintenance details were not updated. ") + updateError + " Reload the vehicle to review the current data.");
           return;
@@ -117,6 +137,7 @@ export function DocumentMaintenanceLinks({
           : "Selected invoice details applied to maintenance.");
       }
     } catch {
+      if (inserted) await refresh();
       report(inserted
         ? "Document linked, but the maintenance update could not be confirmed. Reload to verify."
         : "The change could not be confirmed. Reload to verify.");
@@ -142,122 +163,140 @@ export function DocumentMaintenanceLinks({
       close();
       if (await refresh()) report("Maintenance unlinked. Reload the page to refresh the display.");
       else onAnnounce("Maintenance unlinked. The document and maintenance record were kept.");
+    } catch {
+      report("Could not confirm removal. Refresh the vehicle before retrying.");
     } finally {
       busyRef.current = false;
       setBusy(false);
     }
   }
 
-  function fields(item: MaintenanceInvoiceItem, action: string, joining = false) {
-    return (
-      <InvoiceDetailsFields key={item.id} source={source} targetId={item.id}
-        current={{
-          date: item.completed_at ? completedAtToLocalDateInput(item.completed_at) : "",
-          mileage: item.service_mileage?.toString() ?? "",
-          provider: item.service_provider ?? "",
-          selfPerformed: item.self_performed,
-          cost: item.service_cost?.toFixed(2) ?? "",
-        }}
-        serviceFields={!!item.completed_at} completeFromInvoice={!item.completed_at}
-        joining={joining} busy={busy} action={action}
-        onApply={(details, invoice) => save(item, details, invoice, joining)}
-      />
-    );
-  }
+  const detailItem = applyTo ?? (showLinkDetails ? target : null);
+  const joining = chooser && !linkedInChooser;
+  const fields = source && detailItem && (
+    <InvoiceDetailsFields key={detailItem.id} source={source} targetId={detailItem.id}
+      current={{
+        date: detailItem.completed_at ? completedAtToLocalDateInput(detailItem.completed_at) : "",
+        mileage: detailItem.service_mileage?.toString() ?? "",
+        provider: detailItem.service_provider ?? "",
+        selfPerformed: detailItem.self_performed,
+        cost: detailItem.service_cost?.toFixed(2) ?? "",
+      }}
+      serviceFields={!!detailItem.completed_at} completeFromInvoice={!detailItem.completed_at}
+      joining={joining} busy={busy} action={joining ? "Link and apply selected details" : "Apply selected details"}
+      onApply={(details, invoice) => save(detailItem, details, invoice, joining)}
+    />
+  );
 
   return (
-    <Card tone="subtle" padding="md" className={styles.panel}>
+    <div className={styles.panel} id={"links-" + documentId}>
       <div className={styles.headingRow}>
-        <div className={styles.heading}>
-          <h4 className={styles.title}>Linked maintenance</h4>
-          <StatusBadge tone="neutral">{linkedItems.length}</StatusBadge>
-        </div>
-        <div className={styles.linkedActions}>
-          <Button size="sm" variant="secondary" disabled={busy} aria-expanded={chooser}
-            aria-controls={"maintenance-link-chooser-" + documentId}
-            onClick={() => { close(); if (!chooser) setChooser(true); }}>
-            {chooser ? "Close" : "Link existing maintenance"}
-          </Button>
-          {onCreateMaintenance ? (
-            <Button size="sm" variant="secondary" disabled={busy || linkedItems.length !== links.length}
-              aria-controls="add-maintenance-panel" onClick={createMaintenance}>
-              {linkedItems.length ? "Create another maintenance record" : "Create maintenance record"}
-            </Button>
-          ) : null}
-        </div>
+        <h4 className={styles.title}>Linked maintenance records ({linkedItems.length})</h4>
+        {chooser || applyTo ? (
+          <Button size="sm" variant="ghost" disabled={busy} onClick={close}>Cancel</Button>
+        ) : (
+          <ActionMenu caption="Link maintenance" label={"Link maintenance to " + filename} disabled={busy} actions={[
+            { label: "Link existing maintenance", run: (trigger) => {
+              setReturnFocus(trigger);
+              setError(null);
+              setChooser(true);
+              requestAnimationFrame(() => searchRef.current?.focus());
+            } },
+            source && onCreateMaintenance && {
+              label: linkedItems.length ? "Create another maintenance record" : "Create maintenance record",
+              disabled: linkedItems.length !== links.length,
+              run: (trigger) => onCreateMaintenance(source, trigger),
+            },
+          ]} />
+        )}
       </div>
-      {linkedItems.length ? (
+      {linkedItems.length > 0 && (
         <ul className={styles.linkedList}>
-          {linkedItems.map((item) => {
-            const applying = applyTo?.id === item.id;
-            return (
-              <li className={styles.linkedEntry} key={item.id}>
-                <div className={styles.linkedItem}>
-                  <div>
-                    <p className={styles.itemTitle}>{item.title}</p>
-                    <p className={styles.itemMeta}>{itemContext(item)}</p>
-                  </div>
-                  <div className={styles.linkedActions}>
-                    <Button size="sm" variant="secondary" disabled={busy} aria-expanded={applying}
-                      aria-controls={"apply-invoice-details-" + documentId + "-" + item.id}
-                      onClick={() => { close(); if (!applying) setApplyTo(item); }}>
-                      {applying ? "Close" : "Apply invoice details"}
-                    </Button>
-                    <Button size="sm" variant="ghost" disabled={busy} onClick={() => void unlink(item)}>Unlink</Button>
-                  </div>
+          {linkedItems.map((item) => (
+            <li className={styles.linkedEntry} key={item.id}>
+              <div className={styles.linkedItem}>
+                <div>
+                  <button type="button" className={styles.recordLink} onClick={() => onRevealMaintenance(item)}>
+                    {item.title}
+                  </button>
+                  <p className={styles.itemMeta}>{itemContext(item)}</p>
                 </div>
-                {applying ? <div id={"apply-invoice-details-" + documentId + "-" + item.id}>{fields(applyTo, "Apply selected details")}</div> : null}
-              </li>
-            );
-          })}
+                <ActionMenu label={"Link actions for " + item.title} disabled={busy || chooser || !!applyTo}
+                  actions={[
+                    source && { label: "Apply invoice details", run: (trigger) => {
+                      setReturnFocus(trigger);
+                      setError(null);
+                      setApplyTo(item);
+                      requestAnimationFrame(() => document.getElementById("apply-" + documentId)?.focus());
+                    } },
+                    { label: "Unlink", run: () => void unlink(item) },
+                  ]}
+                />
+              </div>
+              {applyTo?.id === item.id && (
+                <div id={"apply-" + documentId} tabIndex={-1}>
+                  {fields}
+                </div>
+              )}
+            </li>
+          ))}
         </ul>
-      ) : <p className={styles.emptyCopy}>No maintenance records linked yet.</p>}
-      {chooser ? (
-        <div className={styles.chooser} id={"maintenance-link-chooser-" + documentId}>
+      )}
+      {chooser && (
+        <div className={styles.chooser}>
           <fieldset className={styles.fieldset} disabled={busy || linkedInChooser}>
             <legend className={styles.legend}>Choose maintenance</legend>
-            {sorted.length ? (
-              <div className={styles.options}>
-                {sorted.map((item) => (
-                  <label className={styles.option} key={item.id}>
-                    <input type="radio" name={"maintenance-link-" + documentId} value={item.id}
-                      checked={target?.id === item.id} disabled={linkedIds.has(item.id)}
-                      onChange={() => { setTarget(item); setShowLinkDetails(false); setError(null); }} />
-                    <span className={styles.optionCopy}>
-                      <span className={styles.optionTitleRow}>
-                        <span className={styles.itemTitle}>{item.title}</span>
-                        {linkedIds.has(item.id) ? <StatusBadge tone="neutral">Linked</StatusBadge> : null}
-                      </span>
-                      <span className={styles.itemMeta}>{itemContext(item)}</span>
-                    </span>
-                  </label>
-                ))}
-              </div>
-            ) : <p className={styles.emptyCopy}>No maintenance records for this vehicle.</p>}
+            <input type="search" className={styles.search} ref={searchRef} value={search}
+              aria-label="Search maintenance" placeholder="Search maintenance"
+              onChange={(event) => { setSearch(event.target.value); setLimit(50); }} />
+            <div className={styles.options}>
+              {["Open", "Completed"].map((group) => {
+                const results = matches.filter((item) => !!item.completed_at === (group === "Completed"));
+                return results.length > 0 && (
+                  <div key={group}>
+                    <h5 className={styles.legend}>{group}</h5>
+                    {results.slice(0, limit).map((item) => (
+                      <label className={styles.option} key={item.id}>
+                        <input type="radio" name={"maintenance-link-" + documentId} value={item.id}
+                          checked={target?.id === item.id} disabled={linkedIds.has(item.id)}
+                          onChange={() => { setTarget(item); setShowLinkDetails(false); setError(null); }} />
+                        <span className={styles.optionCopy}>
+                          <span className={styles.itemTitle}>{item.title}</span>
+                          <span className={styles.itemMeta}>{itemContext(item)}</span>
+                        </span>
+                        {linkedIds.has(item.id) && <span>Linked</span>}
+                      </label>
+                    ))}
+                    {results.length > limit && (
+                      <Button size="sm" onClick={() => setLimit(limit + 50)}>Show more {group.toLowerCase()} items</Button>
+                    )}
+                  </div>
+                );
+              })}
+              {!matches.length && <p className={styles.emptyCopy}>No matching maintenance.</p>}
+            </div>
           </fieldset>
-          {target && (!linkedIds.has(target.id) || linkedInChooser) ? (
+          {target && (!linkedIds.has(target.id) || linkedInChooser) && (
             <>
-              {!linkedInChooser ? (
+              <p className={styles.itemTitle}>Selected {target.title} ({itemContext(target)})</p>
+              {!linkedInChooser && (
                 <div className={styles.linkedActions}>
-                  <Button size="sm" variant="secondary" disabled={busy}
+                  <Button size="sm" variant="primary" disabled={busy}
                     onClick={() => void save(target, undefined, source, true)}>Link maintenance</Button>
-                  <Button size="sm" variant="ghost" disabled={busy} aria-expanded={showLinkDetails}
-                    aria-controls={`new-link-invoice-details-${documentId}`}
-                    onClick={() => setShowLinkDetails(!showLinkDetails)}>
-                    {showLinkDetails ? "Hide invoice details" : "Choose invoice details"}
-                  </Button>
+                  {source && (
+                    <Button size="sm" variant="ghost" disabled={busy} aria-expanded={showLinkDetails}
+                      onClick={() => setShowLinkDetails(!showLinkDetails)}>
+                      {showLinkDetails ? "Hide invoice details" : "Choose invoice details"}
+                    </Button>
+                  )}
                 </div>
-              ) : null}
-              {showLinkDetails ? (
-                <div id={`new-link-invoice-details-${documentId}`}>
-                  {fields(target, linkedInChooser ? "Apply selected details" : "Link and apply selected details", !linkedInChooser)}
-                </div>
-              ) : null}
+              )}
+              {fields}
             </>
-          ) : null}
+          )}
         </div>
-      ) : null}
-      {error ? <p className={styles.error} role="alert">{error}</p> : null}
-    </Card>
+      )}
+      {error && <p className={styles.error} role="alert">{error}</p>}
+    </div>
   );
 }

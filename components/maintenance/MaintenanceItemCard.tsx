@@ -1,9 +1,10 @@
 "use client";
 
-import { useEffect, useId, useRef, useState } from "react";
-import { Button, Card, StatusBadge } from "@/components/ui";
-import actionStyles from "@/components/documents/VehicleDocumentsSection.module.css";
+import { useId, useRef, useState } from "react";
+import { formatCompletedDate, formatDateOnly } from "@/lib/maintenanceDates";
+import { Button } from "@/components/ui";
 import { serviceCostFormat } from "@/lib/maintenanceInvoiceDetails";
+import { ActionMenu } from "@/components/ui/ActionMenu";
 import styles from "./MaintenanceItemCard.module.css";
 
 export type MaintenanceDisplayStatus =
@@ -20,6 +21,7 @@ export type LinkedMaintenanceDocument = {
 };
 
 type MaintenanceItemCardProps = {
+  itemId: string;
   title: string;
   status: MaintenanceDisplayStatus;
   dueDate: string | null;
@@ -31,45 +33,19 @@ type MaintenanceItemCardProps = {
   notes: string | null;
   linkedDocuments?: LinkedMaintenanceDocument[];
   onOpenLinkedDocument?: (document: LinkedMaintenanceDocument) => void;
+  onAttach: (trigger: HTMLButtonElement) => void;
   onEdit: (trigger: HTMLButtonElement) => void;
   onDelete?: (trigger: HTMLButtonElement) => void;
   onMarkCompleted?: (trigger: HTMLButtonElement) => void;
   onReopen?: () => void;
 };
 
-const statusPresentation: Record<
-  MaintenanceDisplayStatus,
-  { label: string; tone: "danger" | "warning" | "info" | "neutral" | "success" }
-> = {
-  overdue: { label: "Overdue", tone: "danger" },
-  upcoming: { label: "Due soon", tone: "warning" },
-  open: { label: "Scheduled", tone: "info" },
-  unscheduled: { label: "Unscheduled", tone: "neutral" },
-  completed: { label: "Completed", tone: "success" },
+const urgencyLabels = {
+  overdue: "Overdue",
+  upcoming: "Due soon",
+  open: "Scheduled",
+  unscheduled: "Unscheduled",
 };
-
-function formatDateOnly(value: string) {
-  const date = new Date(`${value}T00:00:00Z`);
-  if (Number.isNaN(date.getTime())) return value;
-
-  return new Intl.DateTimeFormat(undefined, {
-    year: "numeric",
-    month: "short",
-    day: "numeric",
-    timeZone: "UTC",
-  }).format(date);
-}
-
-function formatCompletedDate(value: string) {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-
-  return new Intl.DateTimeFormat(undefined, {
-    year: "numeric",
-    month: "short",
-    day: "numeric",
-  }).format(date);
-}
 
 function formatMileage(value: number) {
   return new Intl.NumberFormat(undefined, {
@@ -78,6 +54,7 @@ function formatMileage(value: number) {
 }
 
 export function MaintenanceItemCard({
+  itemId,
   title,
   status,
   dueDate,
@@ -89,164 +66,121 @@ export function MaintenanceItemCard({
   notes,
   linkedDocuments = [],
   onOpenLinkedDocument,
+  onAttach,
   onEdit,
   onDelete,
   onMarkCompleted,
   onReopen,
 }: MaintenanceItemCardProps) {
-  const presentation = statusPresentation[status];
   const completed = status === "completed";
   const performer = selfPerformed ? "Self-performed" : serviceProvider?.trim() || null;
+  const [expanded, setExpanded] = useState(false);
   const [showDocuments, setShowDocuments] = useState(false);
-  const documentListId = useId();
-  const [showActions, setShowActions] = useState(false);
-  const actionId = useId();
-  const actionRootRef = useRef<HTMLDivElement>(null);
-  const actionTriggerRef = useRef<HTMLButtonElement>(null);
-
-  useEffect(() => {
-    if (!showActions) return;
-
-    function onPointerDown(event: PointerEvent) {
-      if (event.target instanceof Node && !actionRootRef.current?.contains(event.target)) {
-        setShowActions(false);
-      }
-    }
-
-    document.addEventListener("pointerdown", onPointerDown);
-    return () => document.removeEventListener("pointerdown", onPointerDown);
-  }, [showActions]);
-
-  function selectAction(action: (trigger: HTMLButtonElement) => void) {
-    setShowActions(false);
-    const trigger = actionTriggerRef.current;
-    if (trigger) action(trigger);
-  }
+  const detailsId = useId();
+  const documentsId = useId();
+  const documentTrigger = useRef<HTMLButtonElement>(null);
+  const single = linkedDocuments.length === 1;
 
   return (
-    <Card tone={completed ? "subtle" : "default"} padding="md" className={styles.card}>
-      <div className={styles.content}>
-        <div className={styles.details}>
-          <div className={styles.headingRow}>
-            <StatusBadge tone={presentation.tone}>{presentation.label}</StatusBadge>
-            <h3 className={styles.title}>{title}</h3>
-          </div>
+    <div
+      className={styles.row}
+      onKeyDown={(event) => {
+        if (event.key === "Escape" && showDocuments && completed && !single) {
+          setShowDocuments(false);
+          documentTrigger.current?.focus();
+        }
+      }}
+    >
+      <div className={styles.summary}>
+        <button
+          type="button"
+          id={"maintenance-" + itemId}
+          className={styles.disclosure}
+          aria-expanded={expanded}
+          aria-controls={linkedDocuments.length ? detailsId + " " + documentsId : detailsId}
+          onClick={() => {
+            setShowDocuments(!expanded);
+            setExpanded(!expanded);
+          }}
+        >
+          <svg className={styles.chevron} width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+            <path d="m6 3 5 5-5 5" fill="none" stroke="currentColor" strokeWidth="1.8" />
+          </svg>
+          <span className={styles.description}>
+            <span className={styles.title}>{title}</span>
+            <span className={styles.context}>
+              {completed ? (
+                <>
+                  {completedAt && formatCompletedDate(completedAt)}
+                  {serviceMileage !== null && <> &middot; {formatMileage(serviceMileage)} mi</>}
+                </>
+              ) : (
+                <>
+                  <span data-status={status}>{urgencyLabels[status]}</span>
+                  {dueDate && <> &middot; {formatDateOnly(dueDate)}</>}
+                  {linkedDocuments.length > 0 && (
+                    <> &middot; {linkedDocuments.length} {single ? "document" : "documents"}</>
+                  )}
+                </>
+              )}
+            </span>
+          </span>
+        </button>
 
-          {completed && completedAt ? (
-            <p className={styles.completedDate}>
-              Completed {formatCompletedDate(completedAt)}
-              {serviceMileage !== null ? ` · ${formatMileage(serviceMileage)} mi` : ""}
-              {performer ? ` · ${performer}` : ""}
-              {serviceCost !== null ? ` · ${serviceCostFormat.format(serviceCost)}` : ""}
-            </p>
-          ) : null}
-
-          <p className={styles.dateContext}>
-            {completed
-              ? dueDate
-                ? `Originally due ${formatDateOnly(dueDate)}`
-                : "No original due date"
-              : dueDate
-                ? `Due ${formatDateOnly(dueDate)}`
-                : "No due date"}
-          </p>
-
-          {notes ? <p className={styles.notes}>{notes}</p> : null}
-
-          {linkedDocuments.length > 0 ? (
-            <div className={styles.documents}>
-              <button
-                type="button"
-                className={styles.documentsTrigger}
-                aria-expanded={showDocuments}
-                aria-controls={documentListId}
-                onClick={() => setShowDocuments((current) => !current)}
-              >
-                {linkedDocuments.length} {linkedDocuments.length === 1 ? "document" : "documents"}
-                <span aria-hidden="true">{showDocuments ? " −" : " +"}</span>
-              </button>
-
-              {showDocuments ? (
-                <ul id={documentListId} className={styles.documentList}>
-                  {linkedDocuments.map((document) => (
-                    <li key={document.id} className={styles.documentItem}>
-                      <span className={styles.documentFilename}>{document.filename}</span>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        onClick={() => onOpenLinkedDocument?.(document)}
-                      >
-                        Open
-                      </Button>
-                    </li>
-                  ))}
-                </ul>
-              ) : null}
-            </div>
-          ) : null}
-        </div>
-
-        <div className={styles.actions}>
-          {completed ? (
-            <Button size="sm" variant="secondary" onClick={onReopen}>
-              Reopen
-            </Button>
-          ) : (
-            <Button
-              size="sm"
-              variant="secondary"
-              onClick={(event) => onMarkCompleted?.(event.currentTarget)}
-            >
-              Mark done
-            </Button>
-          )}
-          <div
-            ref={actionRootRef}
-            className={actionStyles.actionMenuRoot}
-            onBlur={(event) => {
-              if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) {
-                setShowActions(false);
-              }
-            }}
-            onKeyDown={(event) => {
-              if (!showActions || event.key !== "Escape") return;
-              event.preventDefault();
-              event.stopPropagation();
-              setShowActions(false);
-              actionTriggerRef.current?.focus();
+        {!completed ? (
+          <Button size="sm" onClick={(event) => onMarkCompleted?.(event.currentTarget)}>
+            Mark done
+          </Button>
+        ) : linkedDocuments.length > 0 && (
+          <button
+            ref={documentTrigger}
+            type="button"
+            className={styles.documents}
+            aria-label={single
+              ? "Open " + linkedDocuments[0].filename + " for " + title
+              : "Linked documents for " + title + " (" + linkedDocuments.length + ")"}
+            aria-expanded={single ? undefined : showDocuments}
+            aria-controls={single ? undefined : documentsId}
+            onClick={() => {
+              if (single) onOpenLinkedDocument?.(linkedDocuments[0]);
+              else setShowDocuments(!showDocuments);
             }}
           >
-            <button
-              ref={actionTriggerRef}
-              type="button"
-              className={actionStyles.actionMenuTrigger}
-              aria-label={`Maintenance actions for ${title}`}
-              aria-expanded={showActions}
-              aria-controls={actionId}
-              onClick={() => setShowActions((current) => !current)}
-            >
-              <span aria-hidden="true">•••</span>
-            </button>
-            <div id={actionId} className={showActions ? actionStyles.actionMenu : undefined} hidden={!showActions}>
-              <button type="button" className={actionStyles.actionMenuItem} onClick={() => selectAction(onEdit)}>
-                Edit maintenance
-              </button>
-              {onDelete ? (
-                <>
-                  <div className={actionStyles.actionMenuSeparator} role="separator" />
-                  <button
-                    type="button"
-                    className={`${actionStyles.actionMenuItem} ${actionStyles.actionMenuDanger}`}
-                    onClick={() => selectAction(onDelete)}
-                  >
-                    Delete maintenance
-                  </button>
-                </>
-              ) : null}
-            </div>
-          </div>
-        </div>
+            <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M21 11 11 21a6 6 0 0 1-8.5-8.5L13 2a4 4 0 0 1 5.7 5.7L8.2 18.2a2 2 0 0 1-2.8-2.8L15 6"
+                fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+            </svg>
+            {linkedDocuments.length}
+          </button>
+        )}
+        {completed && serviceCost !== null && (
+          <span className={styles.cost}>{serviceCostFormat.format(serviceCost)}</span>
+        )}
+        <ActionMenu label={"More actions for " + title} actions={[
+          { label: "Edit maintenance", run: onEdit },
+          { label: "Attach document", run: onAttach },
+          completed && onReopen && { label: "Reopen", run: onReopen },
+          onDelete && { label: "Delete maintenance", danger: true, run: onDelete },
+        ]} />
       </div>
-    </Card>
+
+      <div id={detailsId} hidden={!expanded} className={styles.details}>
+        {performer && <p><span className={styles.label}>Service provider</span>{performer}</p>}
+        {completed && dueDate && <p>Originally due {formatDateOnly(dueDate)}</p>}
+        {notes?.trim() && <p className={styles.notes}><span className={styles.label}>Notes</span>{notes}</p>}
+      </div>
+      {linkedDocuments.length > 0 && (
+        <ul id={documentsId} hidden={!showDocuments} className={styles.files} aria-label={"Documents for " + title}>
+          <li className={styles.label}>Attached documents</li>
+          {showDocuments && linkedDocuments.map((doc) => (
+            <li key={doc.id}>
+              <button type="button" onClick={() => onOpenLinkedDocument?.(doc)}>
+                {doc.filename} <span aria-hidden="true">&#8599;</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
   );
 }

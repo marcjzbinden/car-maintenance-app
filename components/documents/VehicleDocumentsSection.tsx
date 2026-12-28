@@ -2,12 +2,13 @@
 
 import {
   type FormEvent,
+  type Ref,
+  useImperativeHandle,
   useEffect,
-  useMemo,
   useRef,
   useState,
 } from "react";
-import { Button, Card, StatusBadge } from "@/components/ui";
+import { Button, Card } from "@/components/ui";
 import type { Tables, TablesInsert } from "@/lib/database.types";
 import {
   analysisDocumentTypes,
@@ -20,7 +21,8 @@ import {
 import { supabase } from "@/lib/supabaseClient";
 import type { InvoiceSource, MaintenanceInvoiceItem } from "@/lib/maintenanceInvoiceDetails";
 import type { useVehicleDocuments } from "@/lib/useVehicleDocuments";
-import { createUuidV4 } from "@/lib/uuid";
+import { ActionMenu } from "@/components/ui/ActionMenu";
+import { DocumentUploadForm, documentTypeOptions, type DocumentType } from "./DocumentUploadForm";
 import { createVehicleDocumentSignedUrl } from "@/lib/vehicleDocumentAccess";
 import {
   DocumentAnalysisProposal,
@@ -31,21 +33,19 @@ import { DocumentMaintenanceLinks } from "./DocumentMaintenanceLinks";
 import styles from "./VehicleDocumentsSection.module.css";
 
 type VehicleDocument = Tables<"vehicle_documents">;
-type VehicleDocumentInsert = TablesInsert<"vehicle_documents">;
 type VehicleDocumentReview = Tables<"vehicle_document_reviews">;
 type VehicleDocumentReviewInsert = TablesInsert<"vehicle_document_reviews">;
 type ReviewWritePayload = Omit<
   VehicleDocumentReviewInsert,
   "reviewed_at" | "reviewed_by"
 >;
-type DocumentType =
-  | "repair_invoice"
-  | "registration"
-  | "inspection"
-  | "insurance"
-  | "other";
+export type DocumentLibraryHandle = {
+  openUpload: (trigger: HTMLButtonElement) => void;
+  showUnreviewed: () => void;
+};
 
 type VehicleDocumentsSectionProps = {
+  libraryRef: Ref<DocumentLibraryHandle>;
   garageId: string;
   vehicleId: string;
   currentUserId: string;
@@ -53,34 +53,11 @@ type VehicleDocumentsSectionProps = {
   documentData: ReturnType<typeof useVehicleDocuments>;
   isGarageOwner: boolean;
   onMaintenanceDataChange: () => Promise<void>;
+  onRevealMaintenance: (item: MaintenanceInvoiceItem) => void;
   onCreateMaintenance: (source: InvoiceSource, trigger: HTMLButtonElement) => void;
 };
 
 const BUCKET_NAME = "vehicle-documents";
-const MAX_FILE_SIZE_BYTES = 15 * 1024 * 1024;
-
-const extensionByMimeType = {
-  "application/pdf": "pdf",
-  "image/jpeg": "jpg",
-  "image/png": "png",
-  "image/webp": "webp",
-  "image/heic": "heic",
-  "image/heif": "heif",
-} as const;
-
-type AcceptedMimeType = keyof typeof extensionByMimeType;
-
-const acceptedMimeTypes = Object.keys(extensionByMimeType) as AcceptedMimeType[];
-const fileAcceptValue = acceptedMimeTypes.join(",");
-
-const documentTypeOptions: Array<{ label: string; value: DocumentType }> = [
-  { label: "Repair invoice", value: "repair_invoice" },
-  { label: "Registration", value: "registration" },
-  { label: "Inspection", value: "inspection" },
-  { label: "Insurance", value: "insurance" },
-  { label: "Other", value: "other" },
-];
-
 const documentTypeLabels: Record<DocumentType, string> = {
   repair_invoice: "Repair invoice",
   registration: "Registration",
@@ -88,35 +65,6 @@ const documentTypeLabels: Record<DocumentType, string> = {
   insurance: "Insurance",
   other: "Other",
 };
-
-function isAcceptedMimeType(value: string): value is AcceptedMimeType {
-  return Object.hasOwn(extensionByMimeType, value);
-}
-
-function hasInvalidFilenameCharacter(filename: string) {
-  return Array.from(filename).some((character) => {
-    const code = character.charCodeAt(0);
-    return code <= 31 || code === 127 || character === "/" || character === "\\";
-  });
-}
-
-function validateFile(file: File) {
-  if (file.size <= 0) return "Choose a non-empty document.";
-  if (file.size > MAX_FILE_SIZE_BYTES) return "Documents must be 15 MB or smaller.";
-  if (!isAcceptedMimeType(file.type)) {
-    return "Choose a PDF, JPEG, PNG, WebP, HEIC, or HEIF file.";
-  }
-  if (
-    file.name.length === 0 ||
-    file.name.length > 255 ||
-    file.name !== file.name.trim() ||
-    hasInvalidFilenameCharacter(file.name)
-  ) {
-    return "The original filename is not supported. Remove path characters, control characters, or leading and trailing spaces.";
-  }
-
-  return null;
-}
 
 function formatDateOnly(value: string) {
   const date = new Date(`${value}T00:00:00Z`);
@@ -144,6 +92,17 @@ function formatTimestamp(value: string) {
 function getFriendlyDocumentType(value: string | null) {
   if (!value) return null;
   return documentTypeLabels[value as DocumentType] ?? value;
+}
+
+function matchesSearch(doc: VehicleDocument, review: VehicleDocumentReview | undefined, query: string) {
+  if (!query) return true;
+  const fields = [
+    doc.filename, getFriendlyDocumentType(review?.document_type ?? doc.document_type),
+    review?.document_date ?? doc.document_date, review?.expiration_date, review?.provider,
+    review?.mileage, review?.mileage?.toLocaleString(), review?.total_cost, review?.total_cost?.toFixed(2),
+    ...(review?.completed_work ?? []), ...(review?.recommendations ?? []),
+  ];
+  return fields.some((field) => field?.toString().toLowerCase().includes(query));
 }
 
 function createReviewDraft(
@@ -216,6 +175,7 @@ function normalizeReviewDraft(
 }
 
 export function VehicleDocumentsSection({
+  libraryRef,
   garageId,
   vehicleId,
   currentUserId,
@@ -223,25 +183,45 @@ export function VehicleDocumentsSection({
   documentData,
   isGarageOwner,
   onMaintenanceDataChange,
+  onRevealMaintenance,
   onCreateMaintenance,
 }: VehicleDocumentsSectionProps) {
   const { documents, reviewsByDocumentId, links: maintenanceDocumentLinks,
     loadDocuments, removeDocument, storeReview, isLoading, loadError } = documentData;
+  const [limit, setLimit] = useState(50);
+  const [search, setSearch] = useState("");
+  const [typeFilter, setTypeFilter] = useState("");
+  const [statusFilter, setStatusFilter] = useState("");
+  // Keep previously opened panels mounted, including link choices and review drafts.
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  const statusRef = useRef<HTMLSelectElement>(null);
+  const query = search.trim().toLowerCase();
+  const filtered = Boolean(query || typeFilter || statusFilter);
+  const matching = new Set(documents.filter((doc) => {
+    const review = reviewsByDocumentId[doc.id];
+    const type = review?.document_type ?? doc.document_type ?? "unspecified";
+    return (!typeFilter || type === typeFilter)
+      && (!statusFilter || (statusFilter === "reviewed") === Boolean(review))
+      && matchesSearch(doc, review, query);
+  }).map((doc) => doc.id));
+
+  const visible = new Set(Array.from(matching).slice(0, limit));
+
+  function resetFilters() {
+    setLimit(50);
+    setSearch("");
+    setTypeFilter("");
+    setStatusFilter("");
+  }
+
   const [actionError, setActionError] = useState<string | null>(null);
   const [announcement, setAnnouncement] = useState("");
 
   const [showUpload, setShowUpload] = useState(false);
-  const [selectedFile, setSelectedFile] = useState<File | null>(null);
-  const [documentType, setDocumentType] = useState<DocumentType | "">("");
-  const [documentDate, setDocumentDate] = useState("");
-  const [isUploading, setIsUploading] = useState(false);
   const [openingDocumentId, setOpeningDocumentId] = useState<string | null>(null);
   const [downloadingDocumentId, setDownloadingDocumentId] = useState<string | null>(null);
   const [deletingDocumentId, setDeletingDocumentId] = useState<string | null>(null);
   const [analyzingDocumentId, setAnalyzingDocumentId] = useState<string | null>(null);
-  const [openActionMenuDocumentId, setOpenActionMenuDocumentId] = useState<
-    string | null
-  >(null);
   const [analysisByDocumentId, setAnalysisByDocumentId] = useState<
     Record<string, DocumentAnalysisResult>
   >({});
@@ -270,14 +250,6 @@ export function VehicleDocumentsSection({
   const uploadTriggerRef = useRef<HTMLButtonElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
-  const actionMenuRef = useRef<HTMLDivElement>(null);
-  const actionMenuTriggerRef = useRef<HTMLButtonElement>(null);
-
-  const canUpload = useMemo(
-    () => selectedFile !== null && !isUploading,
-    [isUploading, selectedFile],
-  );
-
   useEffect(() => {
     if (!showUpload) return;
 
@@ -285,167 +257,29 @@ export function VehicleDocumentsSection({
     return () => window.clearTimeout(focusTimer);
   }, [showUpload]);
 
-  useEffect(() => {
-    if (!openActionMenuDocumentId) return;
-
-    function closeActionMenu(restoreFocus: boolean) {
-      setOpenActionMenuDocumentId(null);
-      if (restoreFocus) {
-        window.requestAnimationFrame(() => actionMenuTriggerRef.current?.focus());
-      }
-    }
-
-    function handlePointerDown(event: PointerEvent) {
-      if (
-        event.target instanceof Node &&
-        !actionMenuRef.current?.contains(event.target)
-      ) {
-        closeActionMenu(false);
-      }
-    }
-
-    function handleKeyDown(event: KeyboardEvent) {
-      if (event.key !== "Escape") return;
-      event.preventDefault();
-      closeActionMenu(true);
-    }
-
-    document.addEventListener("pointerdown", handlePointerDown);
-    document.addEventListener("keydown", handleKeyDown);
-    return () => {
-      document.removeEventListener("pointerdown", handlePointerDown);
-      document.removeEventListener("keydown", handleKeyDown);
-    };
-  }, [openActionMenuDocumentId]);
-
-  function toggleActionMenu(
-    documentId: string,
-    trigger: HTMLButtonElement,
-  ) {
-    actionMenuTriggerRef.current = trigger;
-    setOpenActionMenuDocumentId((current) =>
-      current === documentId ? null : documentId,
-    );
-  }
-
-  function closeActionMenu() {
-    setOpenActionMenuDocumentId(null);
-  }
-
-  function resetUploadForm() {
-    setSelectedFile(null);
-    setDocumentType("");
-    setDocumentDate("");
-    if (fileInputRef.current) fileInputRef.current.value = "";
-  }
-
-  function closeUploadPanel(restoreFocus = true) {
+  function closeUploadPanel() {
     setShowUpload(false);
-    setActionError(null);
-
-    if (restoreFocus) {
-      window.requestAnimationFrame(() => uploadTriggerRef.current?.focus());
-    }
-  }
-
-  function toggleUploadPanel() {
-    setActionError(null);
-    setShowUpload((current) => !current);
-  }
-
-  async function uploadDocument() {
-    if (!selectedFile || isUploading) return;
-
-    const validationError = validateFile(selectedFile);
-    if (validationError) {
-      setActionError(validationError);
-      fileInputRef.current?.focus();
-      return;
-    }
-
-    const mimeType = selectedFile.type;
-    if (!isAcceptedMimeType(mimeType)) return;
-
-    let documentId: string;
-    try {
-      documentId = createUuidV4();
-    } catch (error: unknown) {
-      setActionError(
-        error instanceof Error
-          ? error.message
-          : "Secure random UUID generation is not available in this browser.",
-      );
-      return;
-    }
-
-    setIsUploading(true);
-    setActionError(null);
-    setAnnouncement("");
-
-    const extension = extensionByMimeType[mimeType];
-    const storagePath = `${garageId}/${vehicleId}/${documentId}/original.${extension}`;
-    const payload: VehicleDocumentInsert = {
-      id: documentId,
-      garage_id: garageId,
-      vehicle_id: vehicleId,
-      uploaded_by: currentUserId,
-      storage_path: storagePath,
-      filename: selectedFile.name,
-      mime_type: mimeType,
-      document_type: documentType || null,
-      document_date: documentDate || null,
-    };
-
-    const { error: metadataError } = await supabase
-      .from("vehicle_documents")
-      .insert(payload);
-
-    if (metadataError) {
-      setActionError(metadataError.message);
-      setIsUploading(false);
-      return;
-    }
-
-    const { error: storageError } = await supabase.storage
-      .from(BUCKET_NAME)
-      .upload(storagePath, selectedFile, {
-        cacheControl: "3600",
-        contentType: mimeType,
-        upsert: false,
-      });
-
-    if (storageError) {
-      const { data: removedMetadata, error: cleanupError } = await supabase
-        .from("vehicle_documents")
-        .delete()
-        .eq("id", documentId)
-        .eq("garage_id", garageId)
-        .eq("vehicle_id", vehicleId)
-        .select("id")
-        .maybeSingle();
-
-      const cleanupFailed = cleanupError || !removedMetadata;
-      setActionError(
-        cleanupFailed
-          ? `${storageError.message} Metadata cleanup also failed; retry or contact the garage owner.`
-          : storageError.message,
-      );
-      setIsUploading(false);
-      return;
-    }
-
-    resetUploadForm();
-    await loadDocuments();
-    setShowUpload(false);
-    setIsUploading(false);
-    setAnnouncement(`${selectedFile.name} uploaded.`);
     window.requestAnimationFrame(() => uploadTriggerRef.current?.focus());
   }
 
-  function submitUpload(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    void uploadDocument();
-  }
+  useImperativeHandle(libraryRef, () => ({
+    showUnreviewed() {
+      setSearch("");
+      setTypeFilter("");
+      setLimit(50);
+      setStatusFilter("needs-review");
+      requestAnimationFrame(() => statusRef.current?.focus());
+    },
+    openUpload(trigger) {
+      uploadTriggerRef.current = trigger;
+      if (showUpload) {
+        requestAnimationFrame(() => fileInputRef.current?.focus());
+      } else {
+        setActionError(null);
+        setShowUpload(true);
+      }
+    },
+  }), [showUpload]);
 
   async function openDocument(document: VehicleDocument, download: boolean) {
     const pendingWindow = window.open("", "_blank");
@@ -700,7 +534,7 @@ export function VehicleDocumentsSection({
         const refreshed = conflict ? await loadDocuments() : false;
         const message = conflict
           ? refreshed && refreshed.reviewsByDocumentId[document.id]
-            ? "A saved review has changed. Your draft is still here. Compare it with the saved review, then cancel and reopen Edit review to make changes."
+            ? "A saved review has changed. Your draft is still here. Compare it with the saved review, then cancel and reopen Edit details to make changes."
             : "The saved review changed or is unavailable. Your draft is still here. Reload before editing again."
           : error?.message ?? "The review was not saved. Check your access and retry.";
         setReviewErrorByDocumentId((current) => ({ ...current, [document.id]: message }));
@@ -822,41 +656,9 @@ export function VehicleDocumentsSection({
 
   return (
     <section className={styles.section} aria-labelledby="vehicle-documents-heading">
-      <div className={styles.sectionHeader}>
-        <div className={styles.sectionCopy}>
-          <div className={styles.sectionHeading}>
-            <h2
-              ref={headingRef}
-              id="vehicle-documents-heading"
-              className={styles.sectionTitle}
-              tabIndex={-1}
-            >
-              Documents
-            </h2>
-            <StatusBadge tone="neutral">{documents.length}</StatusBadge>
-          </div>
-          <p className={styles.sectionDescription}>
-            Keep important vehicle records with the vehicle they belong to.
-          </p>
-        </div>
-
-        <Button
-          ref={uploadTriggerRef}
-          variant="primary"
-          className={styles.addDocumentAction}
-          aria-label={showUpload ? "Close add document form" : "Add document"}
-          aria-expanded={showUpload}
-          aria-controls="add-vehicle-document-panel"
-          onClick={toggleUploadPanel}
-        >
-          <span className={styles.actionLabelDesktop} aria-hidden="true">
-            {showUpload ? "Close" : "+ Add document"}
-          </span>
-          <span className={styles.actionLabelMobile} aria-hidden="true">
-            {showUpload ? "Close" : "+ Add"}
-          </span>
-        </Button>
-      </div>
+      <h2 ref={headingRef} id="vehicle-documents-heading" className={styles.srOnly} tabIndex={-1}>
+        Documents
+      </h2>
 
       <span className={styles.srOnly} role="status" aria-live="polite">
         {announcement}
@@ -869,83 +671,26 @@ export function VehicleDocumentsSection({
           padding="lg"
           className={styles.uploadPanel}
         >
-          <h3 className={styles.panelTitle}>Add document</h3>
+          <h3 className={styles.panelTitle}>Upload document</h3>
           <p className={styles.panelDescription}>
             Upload one PDF or image up to 15 MB. The original file is stored privately.
           </p>
 
-          <form onSubmit={submitUpload}>
-            <div className={styles.formGrid}>
-              <label className={`${styles.label} ${styles.fileField}`}>
-                File
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  required
-                  disabled={isUploading}
-                  accept={fileAcceptValue}
-                  className={styles.fileInput}
-                  onChange={(event) => {
-                    const file = event.target.files?.[0] ?? null;
-                    setSelectedFile(file);
-                    setActionError(file ? validateFile(file) : null);
-                  }}
-                />
-                <span className={styles.fileHelp}>
-                  PDF, JPEG, PNG, WebP, HEIC, or HEIF · 15 MB maximum
-                </span>
-              </label>
-
-              <label className={styles.label}>
-                Document type <span className={styles.optional}>(optional)</span>
-                <select
-                  value={documentType}
-                  disabled={isUploading}
-                  className={styles.input}
-                  onChange={(event) =>
-                    setDocumentType(event.target.value as DocumentType | "")
-                  }
-                >
-                  <option value="">Not specified</option>
-                  {documentTypeOptions.map((option) => (
-                    <option key={option.value} value={option.value}>
-                      {option.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-
-              <label className={styles.label}>
-                Document date <span className={styles.optional}>(optional)</span>
-                <input
-                  type="date"
-                  value={documentDate}
-                  disabled={isUploading}
-                  className={styles.input}
-                  onChange={(event) => setDocumentDate(event.target.value)}
-                />
-              </label>
-            </div>
-
-            {actionError ? (
-              <p role="alert" className={styles.errorMessage}>
-                {actionError}
-              </p>
-            ) : null}
-
-            <div className={styles.formActions}>
-              <Button
-                variant="ghost"
-                disabled={isUploading}
-                onClick={() => closeUploadPanel()}
-              >
-                Cancel
-              </Button>
-              <Button type="submit" variant="primary" disabled={!canUpload || !!actionError}>
-                {isUploading ? "Uploading…" : "Upload document"}
-              </Button>
-            </div>
-          </form>
+          <DocumentUploadForm
+            garageId={garageId}
+            vehicleId={vehicleId}
+            currentUserId={currentUserId}
+            fileInputRef={fileInputRef}
+            submitLabel="Upload document"
+            onCancel={closeUploadPanel}
+            onUploaded={async ({ filename }) => {
+              resetFilters();
+              const loaded = await loadDocuments();
+              closeUploadPanel();
+              if (!loaded) setActionError("Uploaded. Reload to refresh the library.");
+              setAnnouncement(filename + " uploaded.");
+            }}
+          />
         </Card>
       ) : null}
 
@@ -973,7 +718,8 @@ export function VehicleDocumentsSection({
             Retry
           </Button>
         </Card>
-      ) : documents.length === 0 ? (
+      ) : null}
+      {!documents.length && !loadError && !isLoading && (
         <Card tone="subtle" className={styles.emptyState}>
           <p className={styles.emptyTitle}>No documents yet</p>
           <p className={styles.emptyCopy}>
@@ -981,235 +727,231 @@ export function VehicleDocumentsSection({
             vehicle records here.
           </p>
         </Card>
-      ) : (
-        <ul className={styles.documentList}>
-          {documents.map((document) => {
-            const savedReview = reviewsByDocumentId[document.id];
-            const friendlyType = getFriendlyDocumentType(
-              savedReview?.document_type ?? document.document_type,
-            );
-            const displayDocumentDate = savedReview
-              ? savedReview.document_date
-              : document.document_date;
-            const canDelete = document.uploaded_by === currentUserId || isGarageOwner;
-            const isOpening = openingDocumentId === document.id;
-            const isDownloading = downloadingDocumentId === document.id;
-            const isDeleting = deletingDocumentId === document.id;
-            const isAnalyzing = analyzingDocumentId === document.id;
-            const analysis = analysisByDocumentId[document.id];
-            const analysisError = analysisErrorByDocumentId[document.id];
-            const reviewDraft = draftByDocumentId[document.id];
-            const reviewError = reviewErrorByDocumentId[document.id];
-            const isSavingReview = savingReviewDocumentId === document.id;
-            const isAiDraft = draftOriginByDocumentId[document.id] === "ai";
-            const draftEvidence = draftEvidenceByDocumentId[document.id] ?? null;
+      )}
+      {documents.length > 0 && (
+        <div hidden={!!loadError}>
+          <div className={styles.filters} role="search" aria-label="Vehicle documents">
+            <label className={styles.label}>
+              Search documents
+              <input type="search" className={styles.input} value={search}
+                placeholder="Filename or review details" onChange={(event) => setSearch(event.target.value)} />
+            </label>
+            <label className={styles.label}>
+              Document type
+              <select className={styles.input} value={typeFilter} onChange={(event) => setTypeFilter(event.target.value)}>
+                <option value="">All types</option>
+                {documentTypeOptions.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
+                <option value="unspecified">Unspecified</option>
+              </select>
+            </label>
+            <label className={styles.label}>
+              Review status
+              <select ref={statusRef} className={styles.input} value={statusFilter}
+                onChange={(event) => setStatusFilter(event.target.value)}>
+                <option value="">All reviews</option>
+                <option value="needs-review">Needs review</option>
+                <option value="reviewed">Reviewed</option>
+              </select>
+            </label>
+          </div>
+          {filtered && (
+            <div className={styles.results}>
+              <span role="status">{matching.size ? matching.size + " of " + documents.length : "No matching documents"}</span>
+              <Button size="sm" variant="ghost" onClick={() => {
+                resetFilters();
+                statusRef.current?.focus();
+              }}>Clear filters</Button>
+            </div>
+          )}
+          <ul className={styles.documentList} hidden={!matching.size}>
+            {documents.map((document) => {
+              if (!visible.has(document.id) && expanded[document.id] === undefined) return null;
+              const savedReview = reviewsByDocumentId[document.id];
+              const friendlyType = getFriendlyDocumentType(
+                savedReview?.document_type ?? document.document_type,
+              );
+              const displayDocumentDate = savedReview?.document_date ?? document.document_date;
+              const canDelete = document.uploaded_by === currentUserId || isGarageOwner;
+              const isOpening = openingDocumentId === document.id;
+              const isDownloading = downloadingDocumentId === document.id;
+              const isDeleting = deletingDocumentId === document.id;
+              const isAnalyzing = analyzingDocumentId === document.id;
+              const analysis = analysisByDocumentId[document.id];
+              const analysisError = analysisErrorByDocumentId[document.id];
+              const reviewDraft = draftByDocumentId[document.id];
+              const reviewError = reviewErrorByDocumentId[document.id];
+              const isSavingReview = savingReviewDocumentId === document.id;
+              const isAiDraft = draftOriginByDocumentId[document.id] === "ai";
+              const draftEvidence = draftEvidenceByDocumentId[document.id] ?? null;
 
-            return (
-              <li key={document.id}>
-                <Card padding="md" className={styles.documentCard}>
-                  <div className={styles.documentContent}>
-                    <div className={styles.documentMainRow}>
-                      <div className={styles.documentDetails}>
-                        <div className={styles.documentHeading}>
-                          <h3 className={styles.filename}>{document.filename}</h3>
-                          {friendlyType ? (
-                            <StatusBadge tone="info">{friendlyType}</StatusBadge>
-                          ) : null}
-                          {savedReview ? (
-                            <StatusBadge tone="success">Saved review</StatusBadge>
-                          ) : null}
-                        </div>
-                        <div className={styles.documentMeta}>
-                          {displayDocumentDate ? (
-                            <span>Document date {formatDateOnly(displayDocumentDate)}</span>
-                          ) : null}
-                          <span>Uploaded {formatTimestamp(document.created_at)}</span>
-                        </div>
-                      </div>
-
-                      <div className={styles.documentActions}>
-                        {!savedReview ? (
-                          <Button
-                            size="sm"
-                            variant="primary"
-                            disabled={
-                              analyzingDocumentId !== null ||
-                              isOpening ||
-                              isDownloading ||
-                              isDeleting
-                            }
-                            onClick={() => void analyzeDocument(document)}
-                          >
-                            {isAnalyzing ? "Analyzing…" : "Analyze"}
-                          </Button>
-                        ) : null}
-                        {!savedReview && !reviewDraft ? (
-                          <Button size="sm" variant="ghost" disabled={isDeleting}
-                            onClick={() => enterDetailsManually(document)}>
-                            Enter details manually
-                          </Button>
-                        ) : null}
-                        <Button
-                          size="sm"
-                          variant="secondary"
-                          disabled={isOpening || isDownloading || isDeleting || isAnalyzing}
-                          onClick={() => void openDocument(document, false)}
-                        >
-                          {isOpening ? "Opening…" : "Open"}
-                        </Button>
-
-                        <div
-                          ref={
-                            openActionMenuDocumentId === document.id
-                              ? actionMenuRef
-                              : undefined
-                          }
-                          className={styles.actionMenuRoot}
-                        >
-                          <button
-                            type="button"
-                            className={styles.actionMenuTrigger}
-                            aria-label={`More actions for ${document.filename}`}
-                            aria-expanded={openActionMenuDocumentId === document.id}
-                            aria-controls={`document-actions-${document.id}`}
-                            disabled={isOpening || isDownloading || isDeleting || isAnalyzing}
-                            onClick={(event) =>
-                              toggleActionMenu(document.id, event.currentTarget)
-                            }
-                          >
-                            <span aria-hidden="true">•••</span>
-                          </button>
-
-                          {openActionMenuDocumentId === document.id ? (
-                            <div
-                              id={`document-actions-${document.id}`}
-                              className={styles.actionMenu}
-                              role="group"
-                              aria-label={`More actions for ${document.filename}`}
-                            >
-                              {savedReview ? (
-                                <button
-                                  type="button"
-                                  className={styles.actionMenuItem}
-                                  disabled={analyzingDocumentId !== null}
-                                  onClick={() => {
-                                    closeActionMenu();
-                                    void analyzeDocument(document);
-                                  }}
-                                >
-                                  Re-analyze
-                                </button>
-                              ) : null}
-                              <button
-                                type="button"
-                                className={styles.actionMenuItem}
-                                onClick={() => {
-                                  closeActionMenu();
-                                  void openDocument(document, true);
-                                }}
-                              >
-                                Download
-                              </button>
-                              {canDelete ? (
-                                <>
-                                  <div
-                                    className={styles.actionMenuSeparator}
-                                    role="separator"
-                                  />
-                                  <button
-                                    type="button"
-                                    className={`${styles.actionMenuItem} ${styles.actionMenuDanger}`}
-                                    onClick={() => {
-                                      closeActionMenu();
-                                      void deleteDocument(document);
-                                    }}
-                                  >
-                                    Delete document
-                                  </button>
-                                </>
-                              ) : null}
-                            </div>
-                          ) : null}
-                        </div>
-                      </div>
-                    </div>
-
-                    {isAnalyzing ? (
-                      <p className={styles.analysisStatus} role="status">
-                        Analyzing the private original document…
-                      </p>
-                    ) : null}
-                    {analysisError ? (
-                      <p className={styles.analysisError} role="alert">
-                        {analysisError}
-                      </p>
-                    ) : null}
-                    {savedReview ? (
-                      <SavedDocumentReview
-                        review={savedReview}
-                        isEditing={reviewDraft !== undefined}
-                        onEdit={() => editSavedReview(savedReview)}
-                      />
-                    ) : null}
-
-                    {savedReview?.document_type === "repair_invoice" ? (
-                      <DocumentMaintenanceLinks
-                        garageId={garageId}
-                        vehicleId={vehicleId}
-                        filename={document.filename}
-                        review={savedReview}
-                        maintenanceItems={maintenanceItems}
-                        links={maintenanceDocumentLinks.filter(
-                          (link) => link.document_id === document.id,
-                        )}
-                        onDocumentRelationshipsChanged={async () => !!(await loadDocuments())}
-                        onMaintenanceDataChanged={onMaintenanceDataChange}
-                        onAnnounce={setAnnouncement}
-                        onCreateMaintenance={reviewDraft ? undefined : onCreateMaintenance}
-                      />
-                    ) : null}
-
-                    {analysis ? (
-                      <DocumentAnalysisProposal
-                        analysis={analysis}
-                        onDiscardProposal={() => discardProposal(document.id)}
-                        onUseProposal={() =>
-                          applyProposalAsDraft(document.id, analysis)
-                        }
-                      />
-                    ) : null}
-
-                    {reviewDraft ? (
-                      <div id={"review-form-" + document.id}>
-                        <DocumentReviewForm
-                          draft={reviewDraft}
-                          evidence={isAiDraft ? draftEvidence : null}
-                          isSaving={isSavingReview}
-                          error={reviewError ?? null}
-                          isAiDraft={isAiDraft}
-                          onChange={(draft) =>
-                            setDraftByDocumentId((current) => ({
-                              ...current,
-                              [document.id]: draft,
-                            }))
-                          }
-                          onCancel={() => clearReviewDraft(document.id)}
-                          onSubmit={(event) => void saveReview(document, event)}
-                        />
-                      </div>
-                    ) : null}
-
-                    {!reviewDraft && reviewError ? (
-                      <p className={styles.analysisError} role="alert">
-                        {reviewError}
-                      </p>
-                    ) : null}
+              return (
+                <li key={document.id} hidden={!visible.has(document.id)}>
+                  <div className={styles.documentMainRow}>
+                    <button type="button" className={styles.disclosure}
+                      aria-expanded={!!expanded[document.id]} aria-controls={"document-details-" + document.id}
+                      onClick={() => {
+                          setExpanded((current) => ({ ...current, [document.id]: !current[document.id] }));
+                      }}>
+                      <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+                        <path d="m6 3 5 5-5 5" fill="none" stroke="currentColor" strokeWidth="1.8" />
+                      </svg>
+                      <span className={styles.documentDetails}>
+                        <span className={styles.filename}>{document.filename}</span>
+                        <span className={styles.documentMeta}>
+                          <span>{friendlyType ?? "Unspecified"}</span>
+                          <span>{displayDocumentDate ? formatDateOnly(displayDocumentDate)
+                            : "Uploaded " + formatTimestamp(document.created_at)}</span>
+                          <span className={savedReview ? undefined : styles.needsReview}>
+                            {savedReview ? "Reviewed" : "Needs review"}
+                          </span>
+                          {isAnalyzing ? "Analyzing" : reviewDraft ? "Draft" : analysis ? "New proposal" : null}
+                        </span>
+                      </span>
+                    </button>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      aria-label={"Open file " + document.filename}
+                      disabled={isOpening || isDownloading || isDeleting || isAnalyzing}
+                      onClick={() => void openDocument(document, false)}
+                    >
+                      {isOpening ? "Opening…" : "Open file"}
+                    </Button>
+                    <ActionMenu label={"More actions for " + document.filename}
+                      disabled={isOpening || isDownloading || isDeleting || isAnalyzing}
+                      actions={[
+                        savedReview && {
+                          label: "Edit details",
+                          run: () => {
+                            setExpanded((current) => ({ ...current, [document.id]: true }));
+                            if (!reviewDraft) editSavedReview(savedReview);
+                            requestAnimationFrame(() => {
+                              window.document.getElementById("review-form-" + document.id)?.querySelector("select")?.focus();
+                            });
+                          },
+                        },
+                        savedReview && {
+                          label: "Analyze again",
+                          disabled: analyzingDocumentId !== null,
+                          run: () => {
+                            setExpanded((current) => ({ ...current, [document.id]: true }));
+                            void analyzeDocument(document);
+                          },
+                        },
+                        { label: "Download", run: () => void openDocument(document, true) },
+                        canDelete && { label: "Delete document", danger: true, run: () => void deleteDocument(document) },
+                      ]}
+                    />
                   </div>
-                </Card>
-              </li>
-            );
-          })}
-        </ul>
+                  <div id={"document-details-" + document.id} hidden={!expanded[document.id]}>
+                    {expanded[document.id] !== undefined && (
+                      <div className={styles.documentContent}>
+                        <div className={styles.documentActions}>
+                          {savedReview ? (
+                            <div>
+                              <h3 className={styles.panelTitle}>{friendlyType} details</h3>
+                              <small className={styles.optional}>Saved {formatTimestamp(savedReview.reviewed_at)}</small>
+                            </div>
+                          ) : (
+                            <Button
+                              size="sm"
+                              variant="primary"
+                              disabled={
+                                analyzingDocumentId !== null ||
+                                isOpening ||
+                                isDownloading ||
+                                isDeleting
+                              }
+                              onClick={() => void analyzeDocument(document)}
+                            >
+                              {isAnalyzing ? "Analyzing…" : "Analyze"}
+                            </Button>
+                          )}
+                          {!savedReview && !reviewDraft ? (
+                            <Button size="sm" variant="secondary" disabled={isDeleting}
+                              onClick={() => enterDetailsManually(document)}>
+                              Enter details manually
+                            </Button>
+                          ) : null}
+                        </div>
+
+                        {isAnalyzing ? (
+                          <p className={styles.analysisStatus} role="status">
+                            Analyzing the private original document…
+                          </p>
+                        ) : null}
+                        {analysisError ? (
+                          <p className={styles.analysisError} role="alert">
+                            {analysisError}
+                          </p>
+                        ) : null}
+                        {savedReview && <SavedDocumentReview review={savedReview} />}
+
+                        <DocumentMaintenanceLinks
+                          documentId={document.id}
+                          garageId={garageId}
+                          vehicleId={vehicleId}
+                          filename={document.filename}
+                          review={savedReview?.document_type === "repair_invoice" ? savedReview : undefined}
+                          maintenanceItems={maintenanceItems}
+                          links={maintenanceDocumentLinks.filter(
+                            (link) => link.document_id === document.id,
+                          )}
+                          onDocumentRelationshipsChanged={async () => !!(await loadDocuments())}
+                          onMaintenanceDataChanged={onMaintenanceDataChange}
+                          onAnnounce={setAnnouncement}
+                          onRevealMaintenance={onRevealMaintenance}
+                          onCreateMaintenance={reviewDraft ? undefined : onCreateMaintenance}
+                        />
+
+                        {analysis ? (
+                          <DocumentAnalysisProposal
+                            analysis={analysis}
+                            onDiscardProposal={() => discardProposal(document.id)}
+                            onUseProposal={() =>
+                              applyProposalAsDraft(document.id, analysis)
+                            }
+                          />
+                        ) : null}
+
+                        {reviewDraft ? (
+                          <div id={"review-form-" + document.id}>
+                            <DocumentReviewForm
+                              draft={reviewDraft}
+                              evidence={isAiDraft ? draftEvidence : null}
+                              isSaving={isSavingReview}
+                              error={reviewError ?? null}
+                              isAiDraft={isAiDraft}
+                              onChange={(draft) =>
+                                setDraftByDocumentId((current) => ({
+                                  ...current,
+                                  [document.id]: draft,
+                                }))
+                              }
+                              onCancel={() => clearReviewDraft(document.id)}
+                              onSubmit={(event) => void saveReview(document, event)}
+                            />
+                          </div>
+                        ) : null}
+
+                        {!reviewDraft && reviewError ? (
+                          <p className={styles.analysisError} role="alert">
+                            {reviewError}
+                          </p>
+                        ) : null}
+                      </div>
+                    )}
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+          {visible.size < matching.size && (
+            <Button onClick={() => setLimit(limit + 50)}>
+              Show more documents ({visible.size} of {matching.size})
+            </Button>
+          )}
+        </div>
       )}
     </section>
   );

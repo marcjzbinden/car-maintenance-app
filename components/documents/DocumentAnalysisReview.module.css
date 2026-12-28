@@ -3,13 +3,8 @@
   border-color: var(--color-info-border);
 }
 
-.savedReview,
 .reviewFormCard {
   margin-top: var(--space-4);
-}
-
-.savedReview {
-  border-color: var(--color-success-border);
 }
 
 .reviewFormCard {
@@ -43,7 +38,6 @@
   font-size: var(--font-size-sm);
 }
 
-.metadata,
 .formIntroduction {
   margin: 0;
   color: var(--color-text-muted);
@@ -99,8 +93,7 @@
   font-size: var(--font-size-sm);
 }
 
-.list,
-.emptyValue {
+.list {
   margin: var(--space-2) 0 0;
   color: var(--color-text);
   font-size: var(--font-size-sm);
@@ -109,10 +102,6 @@
 
 .list {
   padding-left: 1.15rem;
-}
-
-.emptyValue {
-  color: var(--color-text-muted);
 }
 
 .notice {

@@ -1,13 +1,85 @@
+.tabs,
+.sharedActions {
+  display: grid;
+  gap: var(--space-2);
+  margin-bottom: var(--space-4);
+}
+
+.tabs {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.tabs button {
+  min-height: 2.875rem;
+  color: var(--color-text-muted);
+  font-weight: 600;
+  font-size: clamp(0.8125rem, 3.6vw, 1rem);
+  border-bottom: 3px solid transparent;
+  cursor: pointer;
+}
+
+.tabs button[aria-selected="true"] {
+  border-color: var(--color-accent);
+  color: var(--color-accent);
+  font-weight: 700;
+}
+
+.tabs button:hover,
+.reviewLink:hover {
+  background: var(--color-surface-hover);
+}
+
+.tabs button:focus-visible,
+.reviewLink:focus-visible,
+.tabs ~ [role="tabpanel"]:focus-visible {
+  outline: 3px solid var(--color-focus-ring);
+  outline-offset: 2px;
+}
+
+.sharedActions {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin-bottom: var(--space-6);
+}
+
+.sharedActions button {
+  min-width: 0;
+  min-height: 2.75rem;
+  padding-inline: var(--space-2);
+  font-size: var(--font-size-sm);
+  white-space: normal;
+}
+
+@media (min-width: 40rem) {
+  .sharedActions {
+    grid-template-columns: repeat(2, minmax(11rem, max-content));
+  }
+}
+
+.reviewLink {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  min-height: 2.75rem;
+  margin-bottom: var(--space-4);
+  padding: var(--space-3) var(--space-4);
+  color: var(--color-accent);
+  background: var(--color-surface-subtle);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  cursor: pointer;
+  font-weight: 600;
+}
+
 .section {
   margin-top: var(--space-8);
 }
 
-.section:first-of-type {
-  margin-top: 0;
-}
-
 .sectionHeader {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-4);
@@ -15,6 +87,7 @@
 }
 
 .sectionHeading {
+  margin-bottom: var(--space-4);
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -26,16 +99,6 @@
   color: var(--color-text-strong);
   font-size: 1.2rem;
   letter-spacing: -0.02em;
-}
-
-.sectionDescription {
-  margin: var(--space-1) 0 0;
-  color: var(--color-text-muted);
-  font-size: var(--font-size-sm);
-}
-
-.actionLabelMobile {
-  display: none;
 }
 
 .addPanel {
@@ -240,12 +303,28 @@
   font-size: var(--font-size-sm);
 }
 
+.year {
+  margin: 0 0 var(--space-2);
+  color: var(--color-text-muted);
+  font-size: 1rem;
+  font-weight: 650;
+}
+
+.historyGroup + .historyGroup {
+  margin-top: var(--space-6);
+}
+
 .itemList {
-  display: grid;
-  gap: var(--space-3);
   margin: 0;
   padding: 0;
   list-style: none;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+}
+
+.itemList > li + li {
+  border-top: 1px solid var(--color-border);
 }
 
 .emptyState {
@@ -277,24 +356,9 @@
   border: 0;
 }
 
-.dialogOverlay {
-  position: fixed;
-  inset: 0;
-  z-index: 50;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: var(--page-gutter);
-  background: var(--color-overlay);
-}
-
 .dialog {
-  width: min(100%, 32rem);
   max-height: calc(100dvh - (2 * var(--page-gutter)));
   overflow-y: auto;
-}
-
-.deleteDialog {
   width: min(calc(100% - 2 * var(--page-gutter)), 32rem);
   margin: auto;
   padding: 0;
@@ -303,7 +367,7 @@
   background: transparent;
 }
 
-.deleteDialog::backdrop {
+.dialog::backdrop {
   background: var(--color-overlay);
 }
 
@@ -337,43 +401,6 @@
 }
 
 @media (max-width: 600px) {
-  .sectionHeader {
-    align-items: flex-start;
-    flex-direction: column;
-  }
-
-  .openMaintenanceHeader {
-    flex-direction: row;
-    gap: var(--space-3);
-  }
-
-  .openMaintenanceHeader > div {
-    flex: 1;
-    min-width: 0;
-  }
-
-  .openMaintenanceHeader .addMaintenanceAction {
-    flex: 0 0 auto;
-    min-height: 2.75rem;
-    padding: 0 var(--space-3);
-    border-color: transparent;
-    background: transparent;
-    color: var(--color-accent);
-  }
-
-  .openMaintenanceHeader .addMaintenanceAction:hover:not(:disabled) {
-    border-color: var(--color-border);
-    background: var(--color-surface-hover);
-  }
-
-  .actionLabelDesktop {
-    display: none;
-  }
-
-  .actionLabelMobile {
-    display: inline;
-  }
-
   .formGrid {
     grid-template-columns: 1fr;
   }
@@ -399,16 +426,8 @@
     flex: 1;
   }
 
-  .dialogOverlay {
-    align-items: flex-end;
-    padding: var(--space-2);
-  }
-
   .dialog {
     max-height: calc(100dvh - var(--space-4));
   }
 
-  .itemList {
-    gap: var(--space-2);
-  }
 }

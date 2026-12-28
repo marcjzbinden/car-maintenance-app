@@ -17,8 +17,8 @@ function invoiceDescription(source: InvoiceSource) {
 }
 
 export function MaintenanceInvoiceSummary({
-  sources, selected, onSelect, linked, loading, error, current, dateIsDefault,
-  serviceFields, shared, busy, onApply,
+  sources, selected, onSelect, linked, loading, error, current, dateIsDefault, savedValuesUnchanged,
+  shared, busy, onApply,
 }: {
   sources: InvoiceSource[];
   selected?: InvoiceSource;
@@ -28,7 +28,7 @@ export function MaintenanceInvoiceSummary({
   error: string | null;
   current: ServiceDraft;
   dateIsDefault: boolean;
-  serviceFields: boolean;
+  savedValuesUnchanged: boolean;
   shared: boolean;
   busy: boolean;
   onApply: ApplyDetails;
@@ -57,27 +57,27 @@ export function MaintenanceInvoiceSummary({
         </label>
       ) : null}
       {selected ? (
-        <InvoiceAutofill source={selected} {...{ current, dateIsDefault, serviceFields, shared, busy, onApply }} />
+        <InvoiceAutofill source={selected} {...{ current, dateIsDefault, savedValuesUnchanged, shared, busy, onApply }} />
       ) : null}
     </section>
   );
 }
 
 function InvoiceAutofill({
-  source, current, dateIsDefault, serviceFields, shared, busy, onApply,
+  source, current, dateIsDefault, savedValuesUnchanged, shared, busy, onApply,
 }: {
   source: InvoiceSource;
   current: ServiceDraft;
   dateIsDefault: boolean;
-  serviceFields: boolean;
+  savedValuesUnchanged: boolean;
   shared: boolean;
   busy: boolean;
   onApply: ApplyDetails;
 }) {
   const { date, mileage, provider, total } = getInvoiceValues(source.review);
-  const completionDate = serviceFields && date && date <= getLocalDateInputValue() ? date : null;
+  const completionDate = date && date <= getLocalDateInputValue() ? date : null;
   const invoiceProvider = current.selfPerformed ? null : provider;
-  const autofillCost = serviceFields && !shared ? total : null;
+  const autofillCost = !shared ? total : null;
   const details: ServiceDetails = {};
   const replacements: string[] = [];
 
@@ -86,7 +86,7 @@ function InvoiceAutofill({
     if (current.date && !dateIsDefault) replacements.push("Completion date");
   }
   const currentMileage = /^\d+$/.test(current.mileage) ? Number(current.mileage) : null;
-  if (serviceFields && mileage !== null && currentMileage !== mileage) {
+  if (mileage !== null && currentMileage !== mileage) {
     details.mileage = mileage;
     if (current.mileage) replacements.push("Service mileage");
   }
@@ -100,6 +100,9 @@ function InvoiceAutofill({
   }
 
   const hasChanges = Object.keys(details).length > 0;
+  // Compare the selected review to saved values only. No provenance is recorded.
+  const matches = savedValuesUnchanged && !hasChanges && !current.selfPerformed
+    && !!completionDate && mileage !== null && !!provider && total !== null && !shared;
   const summary = [
     invoiceDescription(source), total === null ? null : `Invoice total ${serviceCostFormat.format(total)}`,
   ].filter(Boolean).join(" · ");
@@ -107,14 +110,16 @@ function InvoiceAutofill({
   return (
     <div className={styles.summaryRow}>
       <div>
-        <p className={styles.summaryTitle} title={source.filename}>Reviewed invoice available</p>
+        <p className={styles.summaryTitle} title={source.filename}>
+          {matches ? <><span aria-hidden="true">&#10003; </span>Invoice details match</> : "Reviewed invoice available"}
+        </p>
         {summary ? (
-          <p className={styles.summary}>{summary}{autofillCost !== null ? " (included in autofill)" : ""}</p>
+          <p className={styles.summary}>{summary}{details.cost !== undefined ? " (included in autofill)" : ""}</p>
         ) : null}
       </div>
-      {completionDate || (serviceFields && mileage !== null) || invoiceProvider || autofillCost !== null ? (
-        <Button size="sm" variant="secondary" disabled={busy} aria-disabled={!hasChanges || busy} onClick={() => {
-          if (hasChanges && confirmInvoiceReplacement(replacements)) onApply(details);
+      {hasChanges ? (
+        <Button size="sm" variant="secondary" disabled={busy} onClick={() => {
+          if (confirmInvoiceReplacement(replacements)) onApply(details);
         }}>Use invoice details</Button>
       ) : null}
     </div>

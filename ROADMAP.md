@@ -118,22 +118,38 @@ This sequence is subject to product owner review. Each manual workflow should de
 2. **Invoice-to-maintenance detail application · live in production.** Maintenance forms fill editable fields in one action with Undo. Shared invoice costs require a separate choice. Document actions support selective application.
 3. **Create completed maintenance directly from reviewed invoices · live in production.** Require an explicit action and keep the source invoice linked.
 4. **Create the first document review manually · implemented.** Use the shared review form and invoice workflows without AI.
-5. **Vehicle detail redesign · next UX priority.** Make it easy to find the next action, past service, and supporting documents on a phone.
+5. **Vehicle detail redesign · accepted for production.** Overview, History and Documents organize upcoming work, past services and supporting files on mobile and desktop.
 6. **Vehicle odometer and mileage history.** Capture dated observations and expose the latest known reading.
 7. **Recurring maintenance preferences.** Record vehicle-specific intervals, preferred parts, and fluids.
 8. **Mileage-based reminders and digital service stickers.** Use approved rules and account for aging mileage observations.
 9. **AI odometer photo capture.** Propose a reading for review, retaining its source.
 10. **Conversational maintenance entry.** Present related record changes together for explicit confirmation.
 
-### Vehicle detail redesign · planned
+### Vehicle detail redesign · accepted for production
+
+Phase 1 introduced Overview, History and Documents tabs with shared maintenance and upload actions. Overview includes open work in urgency order, the three latest completed services and a shortcut to documents awaiting review.
+
+Phase 2 introduced compact maintenance rows. Overview and History share expandable details and actions. History groups completed services by year. Completed rows offer direct access to a linked original or a chooser for multiple documents.
+
+Phase 3 introduced the compact document library. Expand a filename to review or link a document. Type and review-status filters work with filename and saved-metadata search. Review forms prioritize relevant fields while retaining populated values.
+
+Phase 4 introduced bidirectional attachments. Header menus group secondary actions. Open and completed maintenance accept new and existing vehicle documents, including unreviewed images. **Link maintenance** offers searchable maintenance selection and, for eligible reviewed invoices, completed record creation. Link recovery preserves uploaded files and verifies the intended relationship.
+
+Phase 5 added paged history, complete library and maintenance selection searches, shared calendar-date urgency, consistent maintenance dialogs and invoice match feedback. All five phases passed manual acceptance. The [release documentation](README.md#large-collections-and-calendar-dates) describes memory use and the limits of concurrent reads.
+
+The remaining work requires separate approval.
+
+- **Maintenance history.** Add search, sorting, date-range filters and expense summaries. Distinguish missing costs from recorded zeroes and avoid counting an invoice total again alongside recorded service costs.
+- **Final visual refinement.** Consider consistent on-demand dialogs for adding and editing records.
+- **Future enhancements.** Explore optional custom tags and AI-assisted categorization. Neither should be required to upload, find or review a document.
 
 Design for mobile first. Tabs should organize information without restricting workflows. Keep maintenance records distinct from their supporting documents. Use compact summaries with expandable details to reduce scrolling.
 
 - **Overview** highlights maintenance that needs action and recent service history.
-- **Maintenance** provides a dedicated, compact history with direct access to linked invoices.
+- **History** provides a dedicated, compact maintenance history with direct access to linked invoices.
 - **Documents** provides a compact vehicle document library. Show review fields relevant to the document type and let users expand saved reviews.
 
-Allow users to attach documents from either direction without switching tabs to finish the task.
+Preserve these attachment workflows through future redesign work.
 
 - **From open or completed maintenance**, keep the item selected while the user uploads a new document or chooses an existing document for that vehicle.
 - **From Documents**, offer a searchable maintenance list grouped into open and completed items. Show due or completion dates and mileage when available to help distinguish similar records.

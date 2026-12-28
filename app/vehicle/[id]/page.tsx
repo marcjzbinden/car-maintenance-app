@@ -18,7 +18,8 @@ import {
   InvoiceAutofillFeedback, MaintenanceInvoiceSummary, SharedMaintenanceInvoiceCost,
 } from "@/components/documents/MaintenanceInvoiceAssistance";
 import { SharedInvoiceCostWarning } from "@/components/documents/InvoiceDetailsFields";
-import { VehicleDocumentsSection } from "@/components/documents/VehicleDocumentsSection";
+import { AttachDocumentDialog } from "@/components/documents/AttachDocumentDialog";
+import { VehicleDocumentsSection, type DocumentLibraryHandle } from "@/components/documents/VehicleDocumentsSection";
 import { AppShell, Button, Card, PageHeader, StatusBadge } from "@/components/ui";
 import {
   createMaintenanceFromInvoice, invoiceCreationDefaults, invoiceLinkCosts, type InvoiceCreationRequest,
@@ -35,6 +36,8 @@ import {
   saveMaintenanceDetails, serviceCostFormat,
   type InvoiceEvidence, type InvoiceSource, type ServiceDetails, type ServiceDraft,
 } from "@/lib/maintenanceInvoiceDetails";
+import { getStatus } from "@/lib/maintenanceDates";
+import { loadCollection } from "@/lib/loadCollection";
 import { useVehicleDocuments } from "@/lib/useVehicleDocuments";
 import { createUuidV4 } from "@/lib/uuid";
 import { createVehicleDocumentSignedUrl } from "@/lib/vehicleDocumentAccess";
@@ -64,24 +67,6 @@ type MaintenanceRow = {
   created_at: string;
 };
 
-function getStatus(item: MaintenanceRow): MaintenanceDisplayStatus {
-  if (item.completed_at) return "completed";
-  if (!item.due_date) return "unscheduled";
-
-  const today = new Date();
-  const due = new Date(item.due_date);
-  today.setHours(0, 0, 0, 0);
-  due.setHours(0, 0, 0, 0);
-
-  if (due < today) return "overdue";
-
-  const in30 = new Date(today);
-  in30.setDate(today.getDate() + 30);
-
-  if (due <= in30) return "upcoming";
-  return "open";
-}
-
 const urgencyRank: Record<Exclude<MaintenanceDisplayStatus, "completed">, number> = {
   overdue: 0,
   upcoming: 1,
@@ -97,7 +82,6 @@ type InvoiceAutofillSnapshot = {
   fields: InvoiceDraftField[];
   evidence: DraftInvoiceEvidence;
   dateIsDefault: boolean;
-  editingOpenPerformer: boolean;
 };
 
 function parseServiceMileage(value: string) {
@@ -117,10 +101,6 @@ function parseServiceMileage(value: string) {
   }
 
   return { value: mileage, error: null };
-}
-
-function getErrorMessage(error: unknown) {
-  return error instanceof Error ? error.message : "Failed to load vehicle.";
 }
 
 function ServiceCostField({
@@ -197,7 +177,21 @@ function PerformerFields({
   );
 }
 
+const views = ["Overview", "History", "Documents"] as const;
+type VehicleView = (typeof views)[number];
+
 export default function VehicleDetailPage() {
+  const historyPanel = useRef<HTMLDivElement>(null);
+  const [historyStart, setHistoryStart] = useState(0);
+  const [maintenanceError, setMaintenanceError] = useState(false);
+  const [view, setView] = useState<VehicleView>("Overview");
+  const libraryRef = useRef<DocumentLibraryHandle>(null);
+
+  function goToView(next: VehicleView) {
+    setView(next);
+    document.getElementById("tab-" + next)?.focus();
+  }
+
   const router = useRouter();
   const params = useParams<{ id: string }>();
   const vehicleId = params.id;
@@ -214,7 +208,6 @@ export default function VehicleDetailPage() {
   const [invoiceUndo, setInvoiceUndo] = useState<InvoiceAutofillSnapshot | null>(null);
   const [invoiceNotice, setInvoiceNotice] = useState("");
   const [invoiceConflict, setInvoiceConflict] = useState(false);
-  const [isEditingOpenPerformer, setIsEditingOpenPerformer] = useState(false);
   const maintenanceSaveRef = useRef(false);
 
   const [showAddItem, setShowAddItem] = useState(false);
@@ -268,6 +261,10 @@ export default function VehicleDetailPage() {
   const completeHeadingRef = useRef<HTMLHeadingElement>(null);
   const completeTriggerRef = useRef<HTMLButtonElement | null>(null);
   const maintenanceHistoryHeadingRef = useRef<HTMLHeadingElement>(null);
+  const [attachment, setAttachment] = useState<{
+    item: MaintenanceRow;
+    trigger: HTMLButtonElement;
+  } | null>(null);
   const [deletingItem, setDeletingItem] = useState<MaintenanceRow | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
@@ -288,8 +285,8 @@ export default function VehicleDetailPage() {
           const rankDifference = urgencyRank[aStatus] - urgencyRank[bStatus];
 
           if (rankDifference !== 0) return rankDifference;
-          if (a.due_date && b.due_date) return a.due_date.localeCompare(b.due_date);
-          return b.created_at.localeCompare(a.created_at);
+          if (a.due_date && b.due_date) return a.due_date.localeCompare(b.due_date) || a.id.localeCompare(b.id);
+          return b.created_at.localeCompare(a.created_at) || a.id.localeCompare(b.id);
         }),
     [items],
   );
@@ -301,7 +298,7 @@ export default function VehicleDetailPage() {
         .sort((a, b) => {
           const aCompleted = a.completed_at ?? a.created_at;
           const bCompleted = b.completed_at ?? b.created_at;
-          return bCompleted.localeCompare(aCompleted);
+          return bCompleted.localeCompare(aCompleted) || a.id.localeCompare(b.id);
         }),
     [items],
   );
@@ -313,16 +310,27 @@ export default function VehicleDetailPage() {
       .eq("id", vehicleId)
       .single();
 
-    if (vErr) throw vErr;
+    if (vErr) {
+      setMaintenanceError(true);
+      throw vErr;
+    }
     setVehicle(vData as VehicleRow);
+    if (!vehicle) {
+      const { data: isOwner } = await supabase.rpc("is_garage_owner", { p_garage_id: vData.garage_id });
+      setOwnedGarageId(isOwner === true ? vData.garage_id : null);
+    }
 
-    const maintenanceResult = await supabase.from("maintenance_items").select("*")
-      .eq("vehicle_id", vehicleId).eq("garage_id", vData.garage_id)
-      .order("created_at", { ascending: false });
-    if (maintenanceResult.error) throw maintenanceResult.error;
-    const maintenance = (maintenanceResult.data ?? []) as MaintenanceRow[];
-    setItems(maintenance);
-    return { vehicle: vData as VehicleRow, maintenance };
+    try {
+      const maintenance = await loadCollection((from, to) => supabase.from("maintenance_items")
+        .select("*", { count: "exact" }).eq("vehicle_id", vehicleId).eq("garage_id", vData.garage_id)
+        .order("created_at", { ascending: false }).order("id").range(from, to), row => row.id);
+      setItems(maintenance);
+      setMaintenanceError(false);
+      return { vehicle: vData as VehicleRow, maintenance };
+    } catch (error) {
+      setMaintenanceError(true);
+      throw error;
+    }
   }
 
   async function openLinkedDocument(document: LinkedMaintenanceDocument) {
@@ -344,16 +352,26 @@ export default function VehicleDetailPage() {
     }
   }
 
-  function getLinkedDocuments(itemId: string): LinkedMaintenanceDocument[] {
-    const ids = new Set(documentData.links.filter((link) => link.maintenance_item_id === itemId).map((link) => link.document_id));
-    return documentData.documents.filter((document) => ids.has(document.id)).map((document) => ({
-      id: document.id, filename: document.filename, storagePath: document.storage_path,
-    }));
+  const documentsByItem = useMemo(() => {
+    const result = new Map<string, LinkedMaintenanceDocument[]>();
+    const documents = new Map(documentData.documents.map(doc => [doc.id, doc]));
+    for (const link of documentData.links) {
+      const doc = documents.get(link.document_id);
+      if (!doc) continue;
+      const list = result.get(link.maintenance_item_id) ?? [];
+      list.push({ id: doc.id, filename: doc.filename, storagePath: doc.storage_path });
+      result.set(link.maintenance_item_id, list);
+    }
+    return result;
+  }, [documentData.documents, documentData.links]);
+
+  function getLinkedDocuments(itemId: string) {
+    return documentsByItem.get(itemId) ?? [];
   }
 
   function writeInvoiceDraft(
     mode: "complete" | "edit", draft: ServiceDraft, fields: InvoiceDraftField[],
-    dateIsDefault: boolean, editingOpenPerformer: boolean,
+    dateIsDefault: boolean,
   ) {
     const completing = mode === "complete";
     const setDate = completing ? setCompleteDate : setEditCompletionDate;
@@ -369,7 +387,6 @@ export default function VehicleDetailPage() {
     if (fields.includes("performer")) {
       setProvider(draft.provider);
       setSelf(draft.selfPerformed);
-      if (!completing && !editingItem?.completed_at) setIsEditingOpenPerformer(editingOpenPerformer);
     }
     if (fields.includes("cost")) setCost(draft.cost);
   }
@@ -380,7 +397,7 @@ export default function VehicleDetailPage() {
     const fields = Object.keys(details) as InvoiceDraftField[];
     setInvoiceUndo({
       previous, fields, evidence: invoiceEvidence,
-      dateIsDefault: completeDateIsDefault, editingOpenPerformer: isEditingOpenPerformer,
+      dateIsDefault: completeDateIsDefault,
     });
     writeInvoiceDraft(mode, {
       date: details.date ?? previous.date,
@@ -388,7 +405,7 @@ export default function VehicleDetailPage() {
       provider: details.performer ? details.performer.provider ?? "" : previous.provider,
       selfPerformed: details.performer?.selfPerformed ?? previous.selfPerformed,
       cost: details.cost === undefined ? previous.cost : details.cost?.toFixed(2) ?? "",
-    }, fields, false, true);
+    }, fields, false);
     setInvoiceEvidence((current) => {
       const next = { ...current };
       for (const field of fields) {
@@ -406,8 +423,8 @@ export default function VehicleDetailPage() {
 
   function undoInvoiceAutofill(mode: "complete" | "edit") {
     if (!invoiceUndo) return;
-    const { previous, fields, evidence, dateIsDefault, editingOpenPerformer } = invoiceUndo;
-    writeInvoiceDraft(mode, previous, fields, dateIsDefault, editingOpenPerformer);
+    const { previous, fields, evidence, dateIsDefault } = invoiceUndo;
+    writeInvoiceDraft(mode, previous, fields, dateIsDefault);
     setInvoiceEvidence((current) => {
       const next = { ...current };
       for (const field of fields) {
@@ -450,7 +467,7 @@ export default function VehicleDetailPage() {
   }
 
   function maintenanceInvoiceAssistance(item: MaintenanceRow | null, mode: "complete" | "edit") {
-    if (!item) return {};
+    if (!item || (mode === "edit" && !item.completed_at)) return {};
     const linked = getLinkedDocuments(item.id);
     const sources = linked.flatMap((document) => {
       const review = documentData.reviewsByDocumentId[document.id];
@@ -463,7 +480,6 @@ export default function VehicleDetailPage() {
     });
     const completing = mode === "complete";
     const busy = completing ? isCompleting : isSavingEdit;
-    const serviceFields = completing || !!item.completed_at;
     const source = sources.length === 1 ? sources[0] : sources.find((record) => record.review.document_id === selectedInvoiceId);
     const shared = !!source && documentData.links.some((link) =>
       link.document_id === source.review.document_id && link.maintenance_item_id !== item.id);
@@ -480,13 +496,19 @@ export default function VehicleDetailPage() {
         <>
           <MaintenanceInvoiceSummary sources={sources} selected={source} onSelect={setSelectedInvoiceId}
             linked={linked.length > 0} loading={documentData.isLoading} error={documentData.loadError}
-            busy={busy} serviceFields={serviceFields} shared={shared} dateIsDefault={completing && completeDateIsDefault}
+            busy={busy} shared={shared} dateIsDefault={completing && completeDateIsDefault}
+            savedValuesUnchanged={!completing && !!item.completed_at && !invoiceUndo
+              && draft.date === completedAtToLocalDateInput(item.completed_at)
+              && draft.mileage === (item.service_mileage?.toString() ?? "")
+              && draft.provider === (item.service_provider ?? "")
+              && draft.selfPerformed === item.self_performed
+              && draft.cost === (item.service_cost?.toFixed(2) ?? "")}
             current={draft} onApply={onApply} />
           <InvoiceAutofillFeedback message={invoiceNotice} canUndo={!!invoiceUndo} busy={busy}
             onUndo={() => undoInvoiceAutofill(mode)} />
         </>
       ),
-      costAction: serviceFields && source && shared && !documentData.loadError ? (
+      costAction: source && shared && !documentData.loadError ? (
         <SharedMaintenanceInvoiceCost source={source} targetId={item.id} current={draft.cost} busy={busy} onApply={onApply} />
       ) : null,
     };
@@ -513,14 +535,9 @@ export default function VehicleDetailPage() {
         setUserId(setup.userId);
         setDisplayName(setup.displayName);
 
-        const { vehicle: currentVehicle } = await loadAll();
-        const { data: isOwner } = await supabase.rpc("is_garage_owner", {
-          p_garage_id: currentVehicle.garage_id,
-        });
-        setOwnedGarageId(isOwner === true ? currentVehicle.garage_id : null);
-      } catch (error: unknown) {
-        alert(getErrorMessage(error));
-        router.replace("/");
+        await loadAll();
+      } catch {
+        setMaintenanceError(true);
       } finally {
         setLoading(false);
       }
@@ -547,7 +564,6 @@ export default function VehicleDetailPage() {
     setInvoiceUndo(null);
     setInvoiceNotice("");
     setInvoiceConflict(false);
-    setIsEditingOpenPerformer(false);
     setEditTitle("");
     setEditDueDate("");
     setEditCompletionDate("");
@@ -566,20 +582,10 @@ export default function VehicleDetailPage() {
   useEffect(() => {
     if (!editingItem) return;
 
-    const focusTimer = window.setTimeout(() => editTitleInputRef.current?.focus(), 0);
-
-    function handleKeyDown(event: KeyboardEvent) {
-      if (event.key !== "Escape" || maintenanceSaveRef.current) return;
-      event.preventDefault();
-      closeEdit();
-    }
-
-    document.addEventListener("keydown", handleKeyDown);
-    return () => {
-      window.clearTimeout(focusTimer);
-      document.removeEventListener("keydown", handleKeyDown);
-    };
-  }, [editingItem, closeEdit]);
+    const dialog = editTitleInputRef.current?.closest("dialog");
+    if (dialog && !dialog.open) dialog.showModal();
+    editTitleInputRef.current?.focus();
+  }, [editingItem]);
 
   const closeCompletion = useCallback((restoreFocus = true) => {
     setCompletingItem(null);
@@ -603,20 +609,10 @@ export default function VehicleDetailPage() {
   useEffect(() => {
     if (!completingItem) return;
 
-    const focusTimer = window.setTimeout(() => completeHeadingRef.current?.focus(), 0);
-
-    function handleKeyDown(event: KeyboardEvent) {
-      if (event.key !== "Escape" || maintenanceSaveRef.current) return;
-      event.preventDefault();
-      closeCompletion();
-    }
-
-    document.addEventListener("keydown", handleKeyDown);
-    return () => {
-      window.clearTimeout(focusTimer);
-      document.removeEventListener("keydown", handleKeyDown);
-    };
-  }, [completingItem, closeCompletion]);
+    const dialog = completeHeadingRef.current?.closest("dialog");
+    if (dialog && !dialog.open) dialog.showModal();
+    completeHeadingRef.current?.focus();
+  }, [completingItem]);
 
   async function addItem() {
     if (!vehicle || vehicle.id !== vehicleId || !userId || addingRef.current) return;
@@ -907,6 +903,7 @@ export default function VehicleDetailPage() {
     }
 
     setItems((prev) => prev.map((item) => (item.id === id ? { ...item, completed_at: null } : item)));
+    setAddAnnouncement("Maintenance reopened. Find it in Overview.");
   }
 
   function openEdit(item: MaintenanceRow, trigger: HTMLButtonElement) {
@@ -980,7 +977,7 @@ export default function VehicleDetailPage() {
       ...(editingItem.completed_at && nextCompletedAt !== editingItem.completed_at ? { completed_at: nextCompletedAt } : {}),
       ...(editingItem.completed_at && parsedMileage.value !== editingItem.service_mileage ? { service_mileage: parsedMileage.value } : {}),
       ...(editingItem.completed_at && parsedCost.value !== editingItem.service_cost ? { service_cost: parsedCost.value } : {}),
-      ...((editingItem.completed_at || isEditingOpenPerformer) && performerChanged
+      ...(performerChanged
         ? { service_provider: normalizedProvider, self_performed: editSelfPerformed } : {}),
     };
 
@@ -1042,7 +1039,7 @@ export default function VehicleDetailPage() {
     resetAddForm();
     if (restoreFocus) {
       window.requestAnimationFrame(() => {
-        (trigger?.isConnected && !trigger.disabled ? trigger : addTriggerRef.current)?.focus();
+        (trigger?.isConnected && trigger.getClientRects().length && !trigger.disabled ? trigger : addTriggerRef.current)?.focus();
       });
     }
   }
@@ -1127,6 +1124,11 @@ export default function VehicleDetailPage() {
     );
   }
 
+  if (maintenanceError && !vehicle) {
+    return <AppShell contentWidth="narrow"><p role="alert">Vehicle data could not be loaded.</p>
+      <Button onClick={() => window.location.reload()}>Retry</Button></AppShell>;
+  }
+
   if (!vehicle) {
     return (
       <AppShell authenticated displayName={displayName} contentWidth="narrow">
@@ -1137,6 +1139,60 @@ export default function VehicleDetailPage() {
       </AppShell>
     );
   }
+
+  const itemIds = new Set(items.map(item => item.id));
+  const missingLinks = documentData.links.some(link => !itemIds.has(link.maintenance_item_id));
+  const awaitingReview = documentData.documents.filter((doc) => !documentData.reviewsByDocumentId[doc.id]);
+  function changeHistoryPage(offset: number) {
+    setHistoryStart(offset);
+    requestAnimationFrame(() => {
+      historyPanel.current?.focus({ preventScroll: true });
+      historyPanel.current?.scrollIntoView({ block: "start" });
+    });
+  }
+
+  const start = historyStart < completedItems.length ? historyStart : 0;
+  const serviceGroups = new Map<string, MaintenanceRow[]>();
+  if (view === "History") {
+    for (const item of completedItems.slice(start, start + 50)) {
+      const year = completedAtToLocalDateInput(item.completed_at ?? item.created_at).slice(0, 4);
+      const group = serviceGroups.get(year);
+      if (group) group.push(item);
+      else serviceGroups.set(year, [item]);
+    }
+  } else if (view === "Overview") {
+    serviceGroups.set("recent", completedItems.slice(0, 3));
+  }
+
+  const completedList = Array.from(serviceGroups, ([group, services]) => (
+    <div className={styles.historyGroup} key={group}>
+      {view === "History" && <h2 className={styles.year}>{group}</h2>}
+      <ul className={styles.itemList}>
+        {services.map((item) => (
+          <li key={item.id}>
+            <MaintenanceItemCard
+              itemId={item.id}
+              title={item.title}
+              status="completed"
+              dueDate={item.due_date}
+              completedAt={item.completed_at}
+              serviceMileage={item.service_mileage}
+              serviceCost={item.service_cost}
+              serviceProvider={item.service_provider}
+              selfPerformed={item.self_performed}
+              notes={item.notes}
+              linkedDocuments={getLinkedDocuments(item.id)}
+              onOpenLinkedDocument={(document) => void openLinkedDocument(document)}
+              onAttach={(trigger) => setAttachment({ item, trigger })}
+              onEdit={(trigger) => openEdit(item, trigger)}
+              onDelete={ownedGarageId === vehicle.garage_id ? (trigger) => openDelete(item, trigger) : undefined}
+              onReopen={() => void reopen(item.id)}
+            />
+          </li>
+        ))}
+      </ul>
+    </div>
+  ));
 
   const editInvoice = maintenanceInvoiceAssistance(editingItem, "edit");
   const completionInvoice = maintenanceInvoiceAssistance(completingItem, "complete");
@@ -1154,38 +1210,55 @@ export default function VehicleDetailPage() {
         }
       />
 
-      <section className={styles.section} aria-labelledby="open-maintenance-heading">
-        <div className={`${styles.sectionHeader} ${styles.openMaintenanceHeader}`}>
-          <div>
-            <div className={styles.sectionHeading}>
-              <h2 id="open-maintenance-heading" className={styles.sectionTitle}>
-                Open maintenance
-              </h2>
-              <StatusBadge tone="neutral">{openItems.length}</StatusBadge>
-            </div>
-            <p className={styles.sectionDescription}>
-              Ordered by urgency so the most important work stays visible.
-            </p>
-          </div>
-          <Button
-            ref={addTriggerRef}
-            variant="primary"
-            className={styles.addMaintenanceAction}
-            aria-label={showAddItem ? "Close add maintenance item form" : "Add maintenance item"}
-            aria-expanded={showAddItem}
-            aria-controls="add-maintenance-panel"
-            disabled={isAdding}
-            onClick={toggleAddPanel}
+      {(maintenanceError || missingLinks) && <p role="alert">Maintenance or links may be incomplete. Refresh before continuing.{" "}
+        <Button onClick={() => void Promise.allSettled([loadAll(), documentData.loadDocuments()])}>Retry</Button>
+      </p>}
+      {view !== "Documents" && documentData.isLoading && <p role="status">Loading documents and links...</p>}
+      {view !== "Documents" && documentData.loadError && <p role="alert">Document links and review counts are unavailable.{" "}
+        <Button onClick={() => void documentData.loadDocuments()}>Retry documents</Button>
+      </p>}
+      <div role="tablist" aria-label="Vehicle views" className={styles.tabs}>
+        {views.map((name, index) => (
+          <button
+            key={name}
+            type="button"
+            role="tab"
+            id={"tab-" + name}
+            aria-controls={"panel-" + name}
+            aria-selected={view === name}
+            tabIndex={view === name ? 0 : -1}
+            onClick={() => setView(name)}
+            onKeyDown={(event) => {
+              const next = {
+                ArrowLeft: (index + views.length - 1) % views.length,
+                ArrowRight: (index + 1) % views.length,
+                Home: 0,
+                End: views.length - 1,
+              }[event.key];
+              if (next === undefined) return;
+              event.preventDefault();
+              goToView(views[next]);
+            }}
           >
-            <span className={styles.actionLabelDesktop} aria-hidden="true">
-              {showAddItem ? "Close" : "+ Add Maintenance Item"}
-            </span>
-            <span className={styles.actionLabelMobile} aria-hidden="true">
-              {showAddItem ? "Close" : "+ Add"}
-            </span>
-          </Button>
-        </div>
+            {name}
+          </button>
+        ))}
+      </div>
 
+      <div className={styles.sharedActions}>
+        <Button ref={addTriggerRef} variant="primary" aria-expanded={showAddItem}
+          aria-controls={showAddItem ? "add-maintenance-panel" : undefined}
+          disabled={isAdding} onClick={toggleAddPanel}>
+          {showAddItem ? "Close form" : "Add maintenance"}
+        </Button>
+        <Button onClick={(event) => {
+          setView("Documents");
+          libraryRef.current?.openUpload(event.currentTarget);
+        }}>
+          Upload document
+        </Button>
+      </div>
+      <div>
         <p id="maintenance-add-result" className={addAnnouncement ? styles.panelDescription : styles.srOnly}
           role="status" tabIndex={addAnnouncement ? -1 : undefined}>
           {addAnnouncement}
@@ -1370,8 +1443,24 @@ export default function VehicleDetailPage() {
             </form>
           </Card>
         ) : null}
+      </div>
 
-        {openItems.length === 0 ? (
+      <div id="panel-Overview" role="tabpanel" aria-labelledby="tab-Overview"
+        hidden={view !== "Overview"} tabIndex={0}>
+        {!documentData.loadError && awaitingReview.length > 0 && (
+          <button type="button" className={styles.reviewLink} onClick={() => {
+            setView("Documents");
+            libraryRef.current?.showUnreviewed();
+          }}>
+            {awaitingReview.length} {awaitingReview.length === 1 ? "document" : "documents"} awaiting review
+            <span aria-hidden="true">&rarr;</span>
+          </button>
+        )}
+        <div className={styles.sectionHeading}>
+          <h2 className={styles.sectionTitle}>Open maintenance</h2>
+          <StatusBadge tone="neutral">{openItems.length}</StatusBadge>
+        </div>
+        {maintenanceError && !items.length ? null : openItems.length === 0 ? (
           <Card tone="subtle" className={styles.emptyState}>
             <p className={styles.emptyTitle}>All caught up</p>
             <p className={styles.emptyCopy}>No open maintenance for this vehicle.</p>
@@ -1381,6 +1470,7 @@ export default function VehicleDetailPage() {
             {openItems.map((item) => (
               <li key={item.id}>
                 <MaintenanceItemCard
+                  itemId={item.id}
                   title={item.title}
                   status={getStatus(item)}
                   dueDate={item.due_date}
@@ -1392,6 +1482,7 @@ export default function VehicleDetailPage() {
                   notes={item.notes}
                   linkedDocuments={getLinkedDocuments(item.id)}
                   onOpenLinkedDocument={(document) => void openLinkedDocument(document)}
+                  onAttach={(trigger) => setAttachment({ item, trigger })}
                   onEdit={(trigger) => openEdit(item, trigger)}
                   onDelete={ownedGarageId === vehicle.garage_id ? (trigger) => openDelete(item, trigger) : undefined}
                   onMarkCompleted={(trigger) => openCompletion(item, trigger)}
@@ -1400,74 +1491,76 @@ export default function VehicleDetailPage() {
             ))}
           </ul>
         )}
-      </section>
-
-      <section className={styles.section} aria-labelledby="maintenance-history-heading">
-        <div className={styles.sectionHeader}>
-          <div>
-            <div className={styles.sectionHeading}>
-              <h2
-                ref={maintenanceHistoryHeadingRef}
-                id="maintenance-history-heading"
-                className={styles.sectionTitle}
-                tabIndex={-1}
-              >
-                Maintenance history
-              </h2>
-              <StatusBadge tone="neutral">{completedItems.length}</StatusBadge>
+        {completedItems.length > 0 && (
+          <section className={styles.section}>
+            <div className={styles.sectionHeader}>
+              <h2 className={styles.sectionTitle} ref={maintenanceHistoryHeadingRef} tabIndex={-1}>Recent service</h2>
+              <Button size="sm" variant="ghost" onClick={() => { setHistoryStart(0); goToView("History"); }}>View all history</Button>
             </div>
-            <p className={styles.sectionDescription}>Most recently completed work appears first.</p>
-          </div>
-        </div>
+            {view === "Overview" && completedList}
+          </section>
+        )}
+      </div>
 
-        {completedItems.length === 0 ? (
+      <div id="panel-History" ref={historyPanel} role="tabpanel" aria-labelledby="tab-History" hidden={view !== "History"} tabIndex={0}>
+        {maintenanceError && !items.length ? null : completedItems.length === 0 ? (
           <Card tone="subtle" className={styles.emptyState}>
             <p className={styles.emptyTitle}>No maintenance history yet</p>
-            <p className={styles.emptyCopy}>Completed work will appear here.</p>
           </Card>
-        ) : (
-          <ul className={styles.itemList}>
-            {completedItems.map((item) => (
-              <li key={item.id}>
-                <MaintenanceItemCard
-                  title={item.title}
-                  status="completed"
-                  dueDate={item.due_date}
-                  completedAt={item.completed_at}
-                  serviceMileage={item.service_mileage}
-                  serviceCost={item.service_cost}
-                  serviceProvider={item.service_provider}
-                  selfPerformed={item.self_performed}
-                  notes={item.notes}
-                  linkedDocuments={getLinkedDocuments(item.id)}
-                  onOpenLinkedDocument={(document) => void openLinkedDocument(document)}
-                  onEdit={(trigger) => openEdit(item, trigger)}
-                  onDelete={ownedGarageId === vehicle.garage_id ? (trigger) => openDelete(item, trigger) : undefined}
-                  onReopen={() => void reopen(item.id)}
-                />
-              </li>
-            ))}
-          </ul>
+        ) : view === "History" && completedList}
+        {completedItems.length > 50 && (
+          <nav aria-label="History pages" className={styles.formActions}>
+            <Button disabled={!start} onClick={() => changeHistoryPage(start - 50)}>Newer services</Button>
+            <span role="status">{start + 1} to {Math.min(start + 50, completedItems.length)} of {completedItems.length}</span>
+            <Button disabled={start + 50 >= completedItems.length}
+              onClick={() => changeHistoryPage(start + 50)}>Older services</Button>
+          </nav>
         )}
-      </section>
+      </div>
 
-      {userId ? (
-        <VehicleDocumentsSection
-          garageId={vehicle.garage_id}
-          vehicleId={vehicle.id}
-          currentUserId={userId}
-          maintenanceItems={items}
-          documentData={documentData}
-          isGarageOwner={ownedGarageId === vehicle.garage_id}
-          onMaintenanceDataChange={async () => { await loadAll(); }}
-          onCreateMaintenance={openInvoiceDraft}
-        />
-      ) : null}
+      {/* Keep the upload, analysis and review drafts mounted across view changes. */}
+      <div id="panel-Documents" inert={maintenanceError || missingLinks} role="tabpanel" aria-labelledby="tab-Documents" hidden={view !== "Documents"} tabIndex={0}>
+        {userId ? (
+          <VehicleDocumentsSection
+            libraryRef={libraryRef}
+            garageId={vehicle.garage_id}
+            vehicleId={vehicle.id}
+            currentUserId={userId}
+            maintenanceItems={items}
+            documentData={documentData}
+            isGarageOwner={ownedGarageId === vehicle.garage_id}
+            onMaintenanceDataChange={async () => { await loadAll(); }}
+            onRevealMaintenance={(item) => {
+              if (item.completed_at) {
+                const position = completedItems.findIndex(record => record.id === item.id);
+                setHistoryStart(Math.max(0, Math.floor(position / 50) * 50));
+              }
+              setView(item.completed_at ? "History" : "Overview");
+              requestAnimationFrame(() => {
+                const row = document.getElementById("maintenance-" + item.id);
+                if (row?.getAttribute("aria-expanded") === "false") row.click();
+                row?.focus({ preventScroll: true });
+                row?.scrollIntoView({ block: "center" });
+              });
+            }}
+            onCreateMaintenance={openInvoiceDraft}
+          />
+        ) : null}
+      </div>
+
+      {attachment && userId && attachment.item.vehicle_id === vehicle.id && (
+        <AttachDocumentDialog item={attachment.item} userId={userId} data={documentData}
+          onClose={(message) => {
+            setAttachment(null);
+            if (message) setAddAnnouncement(message);
+            requestAnimationFrame(() => attachment.trigger.focus());
+          }} />
+      )}
 
       {deletingItem ? (
         <dialog
           ref={deleteDialogRef}
-          className={`${styles.dialog} ${styles.deleteDialog}`}
+          className={styles.dialog}
           aria-labelledby="delete-maintenance-title"
           aria-describedby="delete-maintenance-item delete-maintenance-description"
           onCancel={(event) => {
@@ -1503,17 +1596,17 @@ export default function VehicleDetailPage() {
       ) : null}
 
       {editingItem ? (
-        <div className={styles.dialogOverlay}>
-          <Card
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="edit-maintenance-title"
-            tone="elevated"
-            padding="lg"
-            className={styles.dialog}
-          >
+        <dialog
+          className={styles.dialog}
+          aria-labelledby="edit-maintenance-title"
+          onCancel={(event) => {
+            event.preventDefault();
+            if (!maintenanceSaveRef.current) closeEdit();
+          }}
+        >
+          <Card tone="elevated" padding="lg">
             <h2 id="edit-maintenance-title" className={styles.dialogTitle}>
-              Edit maintenance
+              {editingItem.completed_at ? "Edit maintenance" : "Edit planned maintenance"}
             </h2>
 
             <form onSubmit={submitEdit} className={styles.dialogForm}>
@@ -1594,35 +1687,19 @@ export default function VehicleDetailPage() {
                       }} />
                     {editInvoice.costAction}
                   </div>
-
-                  <PerformerFields
-                    provider={editServiceProvider}
-                    selfPerformed={editSelfPerformed}
-                    disabled={isSavingEdit}
-                    onProviderChange={(value) => {
-                      clearInvoiceEvidence("performer");
-                      setEditServiceProvider(value);
-                    }}
-                    onSelfPerformedChange={(value) => {
-                      clearInvoiceEvidence("performer");
-                      setEditSelfPerformed(value);
-                    }}
-                  />
                 </div>
               ) : null}
 
-              {!editingItem.completed_at && isEditingOpenPerformer ? (
-                <PerformerFields provider={editServiceProvider} selfPerformed={editSelfPerformed}
-                  disabled={isSavingEdit}
-                  onProviderChange={(value) => {
-                    clearInvoiceEvidence("performer");
-                    setEditServiceProvider(value);
-                  }}
-                  onSelfPerformedChange={(value) => {
-                    clearInvoiceEvidence("performer");
-                    setEditSelfPerformed(value);
-                  }} />
-              ) : null}
+              <PerformerFields provider={editServiceProvider} selfPerformed={editSelfPerformed}
+                disabled={isSavingEdit}
+                onProviderChange={(value) => {
+                  clearInvoiceEvidence("performer");
+                  setEditServiceProvider(value);
+                }}
+                onSelfPerformedChange={(value) => {
+                  clearInvoiceEvidence("performer");
+                  setEditSelfPerformed(value);
+                }} />
 
               <label className={styles.label}>
                 Notes <span className={styles.optional}>(optional)</span>
@@ -1655,19 +1732,19 @@ export default function VehicleDetailPage() {
               </div>
             </form>
           </Card>
-        </div>
+        </dialog>
       ) : null}
 
       {completingItem ? (
-        <div className={styles.dialogOverlay}>
-          <Card
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="complete-maintenance-title"
-            tone="elevated"
-            padding="lg"
-            className={styles.dialog}
-          >
+        <dialog
+          className={styles.dialog}
+          aria-labelledby="complete-maintenance-title"
+          onCancel={(event) => {
+            event.preventDefault();
+            if (!maintenanceSaveRef.current) closeCompletion();
+          }}
+        >
+          <Card tone="elevated" padding="lg">
             <h2 id="complete-maintenance-title" className={styles.dialogTitle} ref={completeHeadingRef} tabIndex={-1}>
               Mark maintenance done
             </h2>
@@ -1765,7 +1842,7 @@ export default function VehicleDetailPage() {
               </div>
             </form>
           </Card>
-        </div>
+        </dialog>
       ) : null}
     </AppShell>
   );

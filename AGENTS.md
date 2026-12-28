@@ -128,7 +128,8 @@ Do not change these rules incidentally. If business behavior must change, make i
 - Keep originals in private Supabase Storage and use short-lived signed URLs for authorized access.
 - Keep OpenAI requests server-side. Treat extraction as an editable proposal and require explicit human review and confirmation before persisting reviewed information.
 - Preserve saved reviews and unsaved edits when re-analyzing a document. Present the result separately and require confirmation before replacing unsaved edits.
-- Link saved repair invoices to maintenance on the same vehicle. Applying reviewed fields requires an explicit user action. Never create maintenance records or synchronize maintenance data automatically from AI output.
+- Allow authorized members to attach general documents to open or completed maintenance on the same vehicle. Reuse the existing relationship from either direction. After an uncertain insert, verify the exact vehicle, document and maintenance IDs before reporting recovery. Retry a failed link without uploading the original again.
+- Reserve invoice-specific creation and detail application for saved repair invoice reviews. Applying reviewed fields requires an explicit user action. Never create maintenance records or synchronize maintenance data automatically from AI output.
 
 ## Authentication and routing
 
@@ -154,6 +155,8 @@ Page routes:
 The document analysis API is `POST /api/documents/analyze`.
 
 ## UI conventions
+
+Show essential information first and reveal supporting details on demand. Keep the primary next action visible. Group secondary record actions in a consistent header overflow menu that works when the record is collapsed. Keep document editing in the header menu and relationship actions beside each linked record. Group closely related choices behind one action such as **Link maintenance**. Require explicit human confirmation for consequential changes. Preserve unfinished work and retry information across navigation, filtering and collapse.
 
 The existing UI uses:
 
@@ -187,7 +190,9 @@ Maintain keyboard usability, visible focus behavior, semantic labels, and mobile
 
 Supabase date-only values are represented as `YYYY-MM-DD`; timestamps are ISO strings.
 
-Be careful when parsing date-only values with JavaScript because timezone conversion can shift calendar dates. Centralize maintenance status calculations if modifying them so the dashboard and vehicle view use identical rules.
+Be careful when parsing date-only values with JavaScript because timezone conversion can shift calendar dates. Use getStatus in lib/maintenanceDates.ts for the dashboard and vehicle view. Compare date-only due dates against the local calendar, including today through day 30 as upcoming.
+
+Use lib/loadCollection.ts for vehicle collections and dashboard counts. Preserve authorization filters, deterministic unique ordering and exact counts on every page. Keep display limits separate from search, relationship counts and shared-invoice checks. Never treat an incomplete fetch as an empty collection. Invoice match feedback describes value equality only.
 
 Avoid destructive mutations without confirmation in the UI. Deletes must remain scoped to the intended record and rely on RLS authorization.
 

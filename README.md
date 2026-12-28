@@ -8,7 +8,7 @@ A responsive web app for households and other shared garages to track vehicles, 
 |---|---|
 | `/login` | Sign in or create an account with email and password |
 | `/` | View the garage dashboard, maintenance alerts, and vehicles |
-| `/vehicle/[id]` | Manage scheduled and historical maintenance, upload and review vehicle documents, and link reviewed invoices to maintenance |
+| `/vehicle/[id]` | Manage scheduled and historical maintenance, upload and review private documents, and attach them to maintenance on the same vehicle |
 | `/profile` | Update the signed-in user's display name |
 | `/members` | View the garage roster and manage member roles where authorized |
 | `/ideas` | Track garage-scoped ideas with `open`, `planned`, and `done` statuses |
@@ -19,9 +19,43 @@ The authenticated account menu includes System, Light, and Dark theme preference
 
 New users are provisioned with a garage and an owner membership automatically. Garages support multiple users with `owner` and `member` roles. The app opens the earliest membership returned by `ensure_user_setup`. Garage selection is currently automatic. Supabase policies restrict access to each garage's data to authorized users.
 
-Maintenance records support historical completion dates, service mileage, and either a service provider or self-performed work. Owners can explicitly confirm deletion from a maintenance card's overflow menu. Deletion removes the maintenance record and its links, leaving the original vehicle documents and saved reviews available. The Add Maintenance form prevents overlapping submissions and allows recurring work with identical titles.
+Maintenance records support historical completion dates, service mileage, and either a service provider or self-performed work. Owners can open **More actions** in the row header, select **Delete maintenance** and explicitly confirm deletion. Deletion removes the maintenance record and its links, leaving the original vehicle documents and saved reviews available. The Add Maintenance form prevents overlapping submissions and allows recurring work with identical titles.
 
-Users can record an optional USD total when adding, completing, or editing completed maintenance. Completed cards display recorded costs, including $0.00. Reopening preserves the cost for the next completion, and invoice totals remain separate.
+Users can record an optional USD total when adding, completing, or editing completed maintenance. Completed rows display recorded costs, including $0.00. Reopening preserves the cost for the next completion, and invoice totals remain separate.
+
+### Vehicle views
+
+The vehicle detail redesign passed manual acceptance and is approved for production. This application release uses the existing schema, permissions and private document storage. It requires no migration or environment changes.
+
+The vehicle page opens on **Overview**. Open maintenance is sorted by urgency, including work without a due date. **Mark done** is available on each open row. The review count opens **Documents** with **Needs review** selected and clears other filters. Recent service shows up to three completed items. **View all history** opens **History**, grouped by completion year with the newest work first.
+
+Select a maintenance title to expand or collapse details, notes and supporting documents. Use the header menu to edit, attach a document or reopen completed work. On completed rows, the paperclip opens a single original directly or lists the linked filenames to choose from. Press Escape to close the chooser. Documents open through private, short-lived links.
+
+**Documents** shows a compact list. Choose **Open file** for the private original. The header menu offers **Edit details** and **Analyze again** for reviewed documents, download and authorized deletion. Expand the filename to start a review or manage links. Select a linked title to reveal the record in Overview or History without losing the document draft. **Upload document** opens or resumes the library upload from any view. **Add maintenance** opens the shared form above the current view.
+
+Combine document type and review status with a case-insensitive search of filenames, type labels and saved metadata such as dates (YYYY-MM-DD), provider, mileage, total, completed work and recommendations. Search and filters cover the full authorized library, including documents beyond the first 50 shown. Search does not inspect original file contents or unsaved drafts.
+
+**Clear filters** restores the list. Filtering and collapsing keep open work in memory. A document can leave the current results after a successful save, for example when its first review moves it out of **Needs review**. The review form prioritizes fields for the selected type. **Show additional fields** reveals other choices. Populated fields remain visible when the type changes.
+
+Use Left and Right Arrow to move between tabs, or Home and End to reach the first and last tabs. Switching tabs keeps drafts, selected files and invoice save recovery in memory. Leaving the vehicle page or reloading it can discard that state.
+
+### Attach a document
+
+Garage members can attach a document or image without a review or AI analysis. Linking alone leaves maintenance values unchanged.
+
+- **From maintenance**, open the row menu and select **Attach document**. Choose **Upload new document** or **Choose existing document**. The dialog keeps the originating item selected and searches filenames on this vehicle.
+- **From Documents**, expand a filename and select **Link maintenance** → **Link existing maintenance**. Search the Open and Completed groups, check dates and mileage, select a record and choose **Link maintenance**. Existing links are marked and disabled. Use the linked row menu to **Unlink** and confirm. Both records remain available.
+- **If a link fails after upload**, the original remains in Documents. Use **Retry link** in the dialog. After closing the dialog, choose the existing document to avoid another upload. An uncertain link is confirmed only after reading the exact vehicle, document and maintenance relationship.
+
+### Large collections and calendar dates
+
+History displays 50 services per page. Use **Older services** and **Newer services**, or follow a linked title directly to its page. Documents and the grouped maintenance chooser initially display up to 50 results per list and offer more on demand. Searching checks all retrieved rows.
+
+The dashboard and vehicle page fetch ordered batches of up to 400 rows, checking exact counts and unique keys. Reviews load with documents. A failed batch, duplicate key or changed count requires a retry. The browser holds complete collections in memory. Separate reads do not provide a single database snapshot, so concurrent edits can require a refresh.
+
+Dashboard and Overview compare due dates with the local calendar. Yesterday and earlier are overdue. Today through 30 days ahead are upcoming. Later dates are scheduled. Items without dates remain unscheduled.
+
+Add and upload forms stay inline to preserve drafts across tabs. Edit and Mark done use modal dialogs. Escape cancels an idle dialog and returns focus to its trigger.
 
 ## Technology
 
@@ -231,11 +265,11 @@ Originals are saved to private Supabase Storage. Authorized users open or downlo
 
 For a document without a saved review, choose **Enter details manually** or **Analyze**. Manual entry opens the same review form with the document type and document date filled only when already recorded. Users compare the form with the original, enter or correct details such as expiration date, mileage, provider, completed work, recommendations, and total, then select **Save review**. Both paths save the same structured review and support the existing invoice workflows. If another session saves a review first, the draft stays open and the saved review appears for comparison. Users can edit saved reviews. Re-analysis presents a separate proposal and preserves the saved review and open draft. Replacing unsaved edits requires confirmation.
 
-Users can link a saved repair-invoice review to existing maintenance on the same vehicle and explicitly apply selected date, mileage, and provider fields during or after linking. AI output remains a proposal. Maintenance creation and synchronization always require a separate user action.
+For a saved repair invoice, select **Choose invoice details** while linking or **Apply invoice details** in a linked record's menu. Pick the values to apply and confirm the update. If a link is recovered after an uncertain response, review the invoice details again before applying them. AI output remains a proposal. Maintenance creation and synchronization always require a separate user action.
 
-Mark done and Edit maintenance display a compact summary of a linked reviewed repair invoice. Select a source when several reviews are available. **Use invoice details** fills applicable date, mileage, provider, and cost fields in one action. Replacing existing or manually entered values requires one confirmation. The fields remain editable, and **Undo** restores the latest autofill while keeping later manual edits. For shared invoices, autofill leaves the cost as entered. The cost field offers a warning with an expandable list of other recorded maintenance costs, and the full total can be applied separately. Open maintenance stays open when edited. Document-side actions still allow users to link only or apply selected details.
+Editing planned maintenance keeps the item open and allows manual provider changes. **Mark done** and editing completed maintenance display a compact summary of a linked reviewed repair invoice. Select a source when several reviews are available. **Invoice details match** compares a completed service with the selected review. The date, mileage, provider and unshared cost must all be present and agree with the saved record and current form. This indicates agreement only. The app does not track which fields came from the invoice. When eligible values differ, **Use invoice details** fills applicable date, mileage, provider, and cost fields in one action. Replacing existing or manually entered values requires one confirmation. The fields remain editable, and **Undo** restores the latest autofill while keeping later manual edits. For shared invoices, autofill leaves the cost as entered. The cost field offers a warning with an expandable list of other recorded maintenance costs, and the full total can be applied separately. Open maintenance stays open when edited. Document-side actions still allow users to link only or apply selected details.
 
-**Create maintenance record** on a saved repair invoice opens the existing completed maintenance form. Review the editable suggestions and choose **Create maintenance & link**. An already-linked invoice offers **Create another maintenance record**, lists its existing links, and leaves the new service cost blank. A single database call saves the item and its original document link together. See the [invoice creation release guide](docs/releases/maintenance-from-invoice/README.md) for the production SQL checks, reviewed migration, and deployment procedure.
+**Link maintenance** → **Create maintenance record** on a saved repair invoice opens the existing completed maintenance form. Review the editable suggestions and choose **Create maintenance & link**. An already-linked invoice offers **Create another maintenance record**, lists its existing links, and leaves the new service cost blank. A single database call saves the item and its original document link together. See the [invoice creation release guide](docs/releases/maintenance-from-invoice/README.md) for the production SQL checks, reviewed migration, and deployment procedure.
 
 Invoice-assisted saves check the review revision and link before updating the selected maintenance fields. If autofill supplied the full invoice cost, saving also checks whether another maintenance record now shares that invoice. The checks and update use separate requests, so a review or link can still change between them. Maintenance updates check the original values of the fields they write. If a new link succeeds but the update fails, the link is kept and the form reports that the selected details were unsaved.
 

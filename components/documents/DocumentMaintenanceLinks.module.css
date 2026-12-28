@@ -1,4 +1,6 @@
 .panel {
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--color-border);
   margin-top: var(--space-4);
 }
 
@@ -51,8 +53,23 @@
 }
 
 .linkedEntry {
-  padding-top: var(--space-2);
-  border-top: 1px solid var(--color-border);
+  padding-inline-start: var(--space-3);
+  border-inline-start: 3px solid var(--color-border-strong);
+}
+
+.recordLink {
+  font-size: var(--font-size-sm);
+  font-weight: 650;
+  cursor: pointer;
+  color: var(--color-text-strong);
+  text-align: start;
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+  overflow-wrap: anywhere;
+}
+
+.recordLink:focus-visible {
+  outline: 2px solid var(--color-accent);
 }
 
 .linkedItem,
@@ -113,25 +130,22 @@
 
 .option {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  align-items: flex-start;
-  gap: var(--space-3);
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2);
   min-height: 2.75rem;
-  padding: var(--space-3);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-  background: var(--color-surface-subtle);
+  border-bottom: 1px solid var(--color-border);
   cursor: pointer;
 }
 
-.option:hover:not(.optionDisabled) {
-  border-color: var(--color-border-interactive);
+.option:hover, .option:focus-within {
   background: var(--color-surface-hover);
 }
 
-.option:focus-within {
-  border-color: var(--color-accent);
-  box-shadow: 0 0 0 3px var(--color-focus-ring);
+.option:has(input:disabled) {
+  color: var(--color-text-muted);
+  cursor: not-allowed;
 }
 
 .option > input,
@@ -223,10 +237,7 @@
     align-items: flex-start;
   }
 
-  .linkedItem {
-    align-items: flex-start;
-    flex-direction: column;
-  }
+
 
   .linkedActions {
     align-self: stretch;
@@ -244,3 +255,51 @@
     flex: 1;
   }
 }
+
+.dialog {
+  margin: auto;
+  padding: 0;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-lg);
+  width: min(32rem, 100% - 1.5rem);
+  max-height: calc(100dvh - 2rem);
+  background: var(--color-surface-raised);
+  color: var(--color-text);
+  box-shadow: var(--shadow-card);
+  overflow: auto;
+}
+
+.dialog::backdrop { background: rgb(0 0 0 / 55%); }
+.dialogBody {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-3);
+  padding: clamp(1rem, 4vw, 1.5rem);
+  overflow-wrap: anywhere;
+}
+.fileDate { display: block; color: var(--color-text-muted); }
+.dialogBody h2 { font-size: 1.125rem; font-weight: 700; }
+.dialogBody p { margin: 0; font-size: var(--font-size-sm); }
+.dialogBody button, .panel button { min-height: 2.75rem; }
+.dialogBody .linkedItem { padding-block: var(--space-1); }
+.dialogBody .linkedItem > button { flex-shrink: 0; }
+.search {
+  min-width: 0;
+  width: 100%;
+  min-height: 2.75rem;
+  border: 1px solid var(--color-border-interactive);
+  border-radius: var(--radius-sm);
+  color: var(--color-text);
+  background: var(--color-surface);
+  padding: var(--space-2);
+}
+.search:focus-visible { outline: 2px solid var(--color-accent); }
+.options {
+  min-width: 0;
+  overflow-y: auto;
+  max-height: min(20rem, 42dvh);
+  margin-bottom: var(--space-3);
+}
+.options h5 { margin-block: var(--space-2); }
+.chooser { overflow-wrap: anywhere; }
+.chooser .linkedActions { margin-top: var(--space-2); }

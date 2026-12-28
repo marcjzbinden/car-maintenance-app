@@ -1,5 +1,8 @@
 "use client";
 
+import { getStatus, formatDateOnly } from "@/lib/maintenanceDates";
+import { loadCollection } from "@/lib/loadCollection";
+
 import { FormEvent, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -29,26 +32,6 @@ type MaintenanceRow = {
   notes: string | null;
   created_at: string;
 };
-
-type MaintenanceStatus = "completed" | "overdue" | "upcoming" | "open";
-
-function getStatus(item: MaintenanceRow): MaintenanceStatus {
-  if (item.completed_at) return "completed";
-  if (!item.due_date) return "open";
-
-  const today = new Date();
-  const due = new Date(item.due_date);
-  today.setHours(0, 0, 0, 0);
-  due.setHours(0, 0, 0, 0);
-
-  if (due < today) return "overdue";
-
-  const in30 = new Date(today);
-  in30.setDate(today.getDate() + 30);
-
-  if (due <= in30) return "upcoming";
-  return "open";
-}
 
 export default function Home() {
   const router = useRouter();
@@ -104,41 +87,20 @@ export default function Home() {
   );
 
   async function loadVehicles(garageId: string) {
-    const { data, error } = await supabase
-      .from("vehicles")
-      .select("*")
-      .eq("garage_id", garageId)
-      .order("created_at", { ascending: false });
-
-    if (error) throw error;
-    setVehicles((data ?? []) as VehicleRow[]);
+    const vehicles = await loadCollection((from, to) => supabase.from("vehicles")
+      .select("*", { count: "exact" }).eq("garage_id", garageId)
+      .order("created_at", { ascending: false }).order("id").range(from, to), row => row.id);
+    setVehicles(vehicles);
   }
 
   async function loadDashboardMaintenance(garageId: string) {
     setMaintLoading(true);
     try {
-      const { data: vehicleData, error: vehicleError } = await supabase
-        .from("vehicles")
-        .select("id")
-        .eq("garage_id", garageId);
-
-      if (vehicleError) throw vehicleError;
-
-      const vehicleIds = (vehicleData ?? []).map((vehicle: { id: string }) => vehicle.id);
-
-      if (vehicleIds.length === 0) {
-        setMaintItems([]);
-        return;
-      }
-
-      const { data: maintenanceData, error: maintenanceError } = await supabase
-        .from("maintenance_items")
-        .select("id, vehicle_id, title, due_date, completed_at, notes, created_at")
-        .in("vehicle_id", vehicleIds)
-        .order("created_at", { ascending: false });
-
-      if (maintenanceError) throw maintenanceError;
-      setMaintItems((maintenanceData ?? []) as MaintenanceRow[]);
+      const maintenance = await loadCollection((from, to) => supabase.from("maintenance_items")
+        .select("id, vehicle_id, title, due_date, completed_at, notes, created_at", { count: "exact" })
+        .eq("garage_id", garageId).is("completed_at", null)
+        .order("created_at", { ascending: false }).order("id").range(from, to), row => row.id);
+      setMaintItems(maintenance);
     } finally {
       setMaintLoading(false);
     }
@@ -413,7 +375,7 @@ export default function Home() {
                           <div>
                             <div className={styles.maintenanceTitle}>{item.title}</div>
                             <div className={styles.maintenanceMeta}>
-                              {item.due_date ? `Due ${item.due_date}` : "No due date"}
+                              {item.due_date ? `Due ${formatDateOnly(item.due_date)}` : "No due date"}
                               {item.notes ? ` — ${item.notes}` : ""}
                             </div>
                           </div>

@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Tables } from "@/lib/database.types";
+import { loadCollection } from "@/lib/loadCollection";
 import { supabase } from "@/lib/supabaseClient";
 
 type DocumentReview = Tables<"vehicle_document_reviews">;
@@ -23,24 +24,23 @@ export function useVehicleDocuments(garageId: string | null, vehicleId: string) 
     if (!garageId) return false;
     const id = ++request.current;
     try {
-      const result = await supabase.from("vehicle_documents").select("*")
-        .eq("garage_id", garageId).eq("vehicle_id", vehicleId).order("created_at", { ascending: false });
-      if (result.error) throw new Error(result.error.message);
-      const documents = result.data;
-      const documentIds = documents.map((document) => document.id);
-      let links: Snapshot["links"] = [];
-      let reviewsByDocumentId: Snapshot["reviewsByDocumentId"] = {};
-      if (documentIds.length) {
-        const [reviews, relationships] = await Promise.all([
-          supabase.from("vehicle_document_reviews").select("*").in("document_id", documentIds),
-          supabase.from("maintenance_item_documents").select("*")
-            .eq("vehicle_id", vehicleId).in("document_id", documentIds),
-        ]);
-        if (reviews.error) throw new Error(`Document reviews could not be loaded. ${reviews.error.message}`);
-        if (relationships.error) throw new Error(`Maintenance links could not be loaded. ${relationships.error.message}`);
-        links = relationships.data;
-        reviewsByDocumentId = Object.fromEntries(reviews.data.map((review) => [review.document_id, review]));
-      }
+      const [records, links] = await Promise.all([
+        loadCollection((from, to) => supabase.from("vehicle_documents")
+          .select("*, vehicle_document_reviews(*)", { count: "exact" })
+          .eq("garage_id", garageId).eq("vehicle_id", vehicleId)
+          .order("created_at", { ascending: false }).order("id").range(from, to), row => row.id),
+        loadCollection((from, to) => supabase.from("maintenance_item_documents")
+          .select("*", { count: "exact" }).eq("vehicle_id", vehicleId)
+          .order("document_id").order("maintenance_item_id").range(from, to),
+          row => row.document_id + "/" + row.maintenance_item_id),
+      ]);
+      const reviewsByDocumentId: Snapshot["reviewsByDocumentId"] = {};
+      const documents = records.map(({ vehicle_document_reviews: review, ...document }) => {
+        if (review) reviewsByDocumentId[document.id] = review;
+        return document;
+      });
+      const ids = new Set(documents.map(doc => doc.id));
+      if (links.some(link => !ids.has(link.document_id))) throw new Error("Document links changed. Retry loading.");
       if (id !== request.current) return false;
       const loaded = { garageId, vehicleId, documents, links, reviewsByDocumentId };
       setSnapshot(loaded);
