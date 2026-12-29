@@ -11,10 +11,12 @@ import {
   type InvoiceSource, type MaintenanceInvoiceItem, type ServiceDetails,
 } from "@/lib/maintenanceInvoiceDetails";
 import { supabase } from "@/lib/supabaseClient";
+import { confirmServiceMileage } from "@/lib/vehicleMileage";
 import { InvoiceDetailsFields } from "./InvoiceDetailsFields";
 import styles from "./DocumentMaintenanceLinks.module.css";
 
 type Props = {
+  currentUserId: string;
   garageId: string;
   vehicleId: string;
   filename: string;
@@ -36,7 +38,7 @@ function itemContext(item: MaintenanceInvoiceItem) {
 }
 
 export function DocumentMaintenanceLinks({
-  garageId, vehicleId, filename, documentId, review, maintenanceItems, links,
+  garageId, vehicleId, currentUserId, filename, documentId, review, maintenanceItems, links,
   onDocumentRelationshipsChanged, onMaintenanceDataChanged, onAnnounce, onRevealMaintenance, onCreateMaintenance,
 }: Props) {
   const [limit, setLimit] = useState(50);
@@ -97,6 +99,14 @@ export function DocumentMaintenanceLinks({
     setError(null);
     let inserted = false;
     try {
+      const patch = details && invoice ? invoiceMaintenancePatch(details) : null;
+      if (patch) {
+        const completed = patch.completed_at ?? item.completed_at;
+        const miles = patch.service_mileage ?? item.service_mileage;
+        if (completed && miles !== null && (completed !== item.completed_at || miles !== item.service_mileage)
+          && !await confirmServiceMileage({ garage_id: garageId, vehicle_id: vehicleId },
+            currentUserId, completed, miles, report, item.id)) return;
+      }
       if (createLink) {
         const result = await ensureMaintenanceLink({
           document_id: documentId, maintenance_item_id: item.id, vehicle_id: vehicleId,
@@ -115,8 +125,7 @@ export function DocumentMaintenanceLinks({
         setLinkedInChooser(true);
       }
 
-      if (details && invoice) {
-        const patch = invoiceMaintenancePatch(details);
+      if (patch && invoice) {
         const freshnessError = await checkInvoiceEvidence(item, [invoice.review]);
         const updateError = freshnessError ?? (await saveMaintenanceDetails(item, patch)).error;
         if (updateError) {

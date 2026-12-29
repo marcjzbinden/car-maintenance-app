@@ -32,12 +32,14 @@ import {
 } from "@/lib/maintenanceDates";
 import { supabase } from "@/lib/supabaseClient";
 import {
-  MAX_POSTGRES_INTEGER, checkInvoiceEvidence, formatInvoiceDate, getInvoiceValues, parseServiceCost,
+  checkInvoiceEvidence, formatInvoiceDate, getInvoiceValues, parseServiceCost,
   saveMaintenanceDetails, serviceCostFormat,
   type InvoiceEvidence, type InvoiceSource, type ServiceDetails, type ServiceDraft,
 } from "@/lib/maintenanceInvoiceDetails";
 import { getStatus } from "@/lib/maintenanceDates";
-import { loadCollection } from "@/lib/loadCollection";
+import { MAX_POSTGRES_INTEGER, parseMileage as parseServiceMileage } from "@/lib/mileage";
+import { confirmServiceMileage, loadVehicleMaintenance } from "@/lib/vehicleMileage";
+import { MileageSection } from "./MileageSection";
 import { useVehicleDocuments } from "@/lib/useVehicleDocuments";
 import { createUuidV4 } from "@/lib/uuid";
 import { createVehicleDocumentSignedUrl } from "@/lib/vehicleDocumentAccess";
@@ -83,25 +85,6 @@ type InvoiceAutofillSnapshot = {
   evidence: DraftInvoiceEvidence;
   dateIsDefault: boolean;
 };
-
-function parseServiceMileage(value: string) {
-  const normalized = value.trim();
-  if (!normalized) return { value: null, error: null };
-
-  if (!/^\d+$/.test(normalized)) {
-    return { value: null, error: "Service mileage must be a whole number." };
-  }
-
-  const mileage = Number(normalized);
-  if (!Number.isSafeInteger(mileage) || mileage > MAX_POSTGRES_INTEGER) {
-    return {
-      value: null,
-      error: "Service mileage is too large.",
-    };
-  }
-
-  return { value: mileage, error: null };
-}
 
 function ServiceCostField({
   value,
@@ -321,9 +304,7 @@ export default function VehicleDetailPage() {
     }
 
     try {
-      const maintenance = await loadCollection((from, to) => supabase.from("maintenance_items")
-        .select("*", { count: "exact" }).eq("vehicle_id", vehicleId).eq("garage_id", vData.garage_id)
-        .order("created_at", { ascending: false }).order("id").range(from, to), row => row.id);
+      const maintenance = await loadVehicleMaintenance({ vehicle_id: vehicleId, garage_id: vData.garage_id });
       setItems(maintenance);
       setMaintenanceError(false);
       return { vehicle: vData as VehicleRow, maintenance };
@@ -614,6 +595,17 @@ export default function VehicleDetailPage() {
     completeHeadingRef.current?.focus();
   }, [completingItem]);
 
+  async function checkServiceReading(
+    completedAt: string | null, miles: number | null,
+    report: (message: string) => void, original?: MaintenanceRow,
+  ) {
+    if (!completedAt || miles === null) return true;
+    if (original?.completed_at === completedAt && original.service_mileage === miles) return true;
+    if (!userId || !vehicle || vehicle.id !== vehicleId) return false;
+    return confirmServiceMileage({ garage_id: vehicle.garage_id, vehicle_id: vehicle.id },
+      userId, completedAt, miles, report, original?.id);
+  }
+
   async function addItem() {
     if (!vehicle || vehicle.id !== vehicleId || !userId || addingRef.current) return;
     if (uncertainInvoiceSave) {
@@ -692,6 +684,7 @@ export default function VehicleDetailPage() {
     addingRef.current = true;
     setIsAdding(true);
     try {
+      if (!await checkServiceReading(completedAt, payload.service_mileage, setAddError)) return;
       const { error } = await supabase.from("maintenance_items").insert(payload);
       if (error) {
         setAddError(error.message);
@@ -730,6 +723,8 @@ export default function VehicleDetailPage() {
           return;
         }
       }
+      if (!retry && !await checkServiceReading(dateOnlyToNoonUtc(request.p_completed_on),
+        request.p_service_mileage, setAddError)) return;
       const { data, error, status } = await createMaintenanceFromInvoice(request);
       if (error?.code === "55P03") {
         setAddError("Maintenance or invoice links are busy. Try again in a moment.");
@@ -867,6 +862,7 @@ export default function VehicleDetailPage() {
     maintenanceSaveRef.current = true;
     setIsCompleting(true);
     try {
+      if (!await checkServiceReading(completedAt, parsedMileage.value, setCompleteError, completingItem)) return;
       if (!(await verifyDraftSources(completingItem, setCompleteError))) return;
       const result = await saveMaintenanceDetails(completingItem, {
         completed_at: completedAt,
@@ -984,6 +980,7 @@ export default function VehicleDetailPage() {
     maintenanceSaveRef.current = true;
     setIsSavingEdit(true);
     try {
+      if (!await checkServiceReading(nextCompletedAt, parsedMileage.value, setEditError, editingItem)) return;
       if (!(await verifyDraftSources(editingItem, setEditError))) return;
       if (Object.keys(payload).length) {
         const result = await saveMaintenanceDetails(editingItem, payload);
@@ -1143,6 +1140,20 @@ export default function VehicleDetailPage() {
   const itemIds = new Set(items.map(item => item.id));
   const missingLinks = documentData.links.some(link => !itemIds.has(link.maintenance_item_id));
   const awaitingReview = documentData.documents.filter((doc) => !documentData.reviewsByDocumentId[doc.id]);
+  function revealMaintenance(item: Pick<MaintenanceRow, "id" | "completed_at">) {
+    if (item.completed_at) {
+      const position = completedItems.findIndex(record => record.id === item.id);
+      setHistoryStart(Math.max(0, Math.floor(position / 50) * 50));
+    }
+    setView(item.completed_at ? "History" : "Overview");
+    requestAnimationFrame(() => {
+      const row = document.getElementById("maintenance-" + item.id);
+      if (row?.getAttribute("aria-expanded") === "false") row.click();
+      row?.focus({ preventScroll: true });
+      row?.scrollIntoView({ block: "center" });
+    });
+  }
+
   function changeHistoryPage(offset: number) {
     setHistoryStart(offset);
     requestAnimationFrame(() => {
@@ -1447,6 +1458,11 @@ export default function VehicleDetailPage() {
 
       <div id="panel-Overview" role="tabpanel" aria-labelledby="tab-Overview"
         hidden={view !== "Overview"} tabIndex={0}>
+        {userId && vehicle.id === vehicleId && (
+          <MileageSection key={vehicle.id + userId} vehicle={vehicle} userId={userId}
+            owner={ownedGarageId === vehicle.garage_id} services={items} incomplete={maintenanceError}
+            refresh={loadAll} reveal={revealMaintenance} />
+        )}
         {!documentData.loadError && awaitingReview.length > 0 && (
           <button type="button" className={styles.reviewLink} onClick={() => {
             setView("Documents");
@@ -1530,19 +1546,7 @@ export default function VehicleDetailPage() {
             documentData={documentData}
             isGarageOwner={ownedGarageId === vehicle.garage_id}
             onMaintenanceDataChange={async () => { await loadAll(); }}
-            onRevealMaintenance={(item) => {
-              if (item.completed_at) {
-                const position = completedItems.findIndex(record => record.id === item.id);
-                setHistoryStart(Math.max(0, Math.floor(position / 50) * 50));
-              }
-              setView(item.completed_at ? "History" : "Overview");
-              requestAnimationFrame(() => {
-                const row = document.getElementById("maintenance-" + item.id);
-                if (row?.getAttribute("aria-expanded") === "false") row.click();
-                row?.focus({ preventScroll: true });
-                row?.scrollIntoView({ block: "center" });
-              });
-            }}
+            onRevealMaintenance={revealMaintenance}
             onCreateMaintenance={openInvoiceDraft}
           />
         ) : null}

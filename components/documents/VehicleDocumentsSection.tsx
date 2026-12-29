@@ -888,6 +888,7 @@ export function VehicleDocumentsSection({
                         {savedReview && <SavedDocumentReview review={savedReview} />}
 
                         <DocumentMaintenanceLinks
+                          currentUserId={currentUserId}
                           documentId={document.id}
                           garageId={garageId}
                           vehicleId={vehicleId}

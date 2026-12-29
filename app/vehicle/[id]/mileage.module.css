@@ -1,0 +1,172 @@
+.section {
+  margin-bottom: var(--space-5, 1.25rem);
+  border-block: 1px solid var(--color-border);
+  padding-block: var(--space-3);
+  overflow-wrap: anywhere;
+  font-size: var(--font-size-sm);
+  color: var(--color-text-muted);
+}
+
+.bar,
+.actions,
+.source,
+.group summary,
+.ack {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.bar,
+.source {
+  justify-content: space-between;
+}
+
+.bar h2,
+.context b {
+  font-size: var(--font-size-sm);
+  font-weight: 600;
+}
+
+.bar strong,
+.group b,
+.source,
+.context b {
+  color: var(--color-text-strong);
+}
+
+.bar .value {
+  font-size: 1.25rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.section .warn,
+.warning {
+  color: var(--color-warning-text);
+  font-weight: 600;
+}
+
+.warning {
+  background: var(--color-warning-surface);
+  padding: var(--space-3);
+  border-radius: var(--radius-md);
+}
+
+.actions button,
+.service,
+.group summary,
+.ack {
+  min-height: 2.75rem;
+  cursor: pointer;
+}
+
+.actions button {
+  padding-inline: var(--space-2);
+  white-space: normal;
+}
+
+.group {
+  border-top: 1px solid var(--color-border);
+}
+
+.group:first-child {
+  margin-top: var(--space-3);
+}
+
+.group summary {
+  padding-block: var(--space-2);
+}
+
+.group summary::before {
+  content: "›";
+  font-size: 1.25rem;
+  line-height: 1;
+  color: var(--color-accent);
+}
+
+.group[open] summary::before {
+  transform: rotate(90deg);
+}
+
+.group b {
+  margin-right: auto;
+  font-variant-numeric: tabular-nums;
+}
+
+.group .warn {
+  flex-basis: 100%;
+  padding-left: var(--space-4);
+}
+
+.source,
+.service {
+  padding: var(--space-2) 0 var(--space-2) var(--space-4);
+  width: 100%;
+  text-align: left;
+}
+
+.source,
+.ack {
+  flex-wrap: nowrap;
+}
+
+.source > div:first-child,
+.section form > * {
+  min-width: 0;
+}
+
+.service {
+  color: var(--color-accent);
+  font-weight: 600;
+}
+
+.group summary:hover,
+.service:hover {
+  background: var(--color-surface-hover);
+}
+
+.section :is(summary, button, [tabindex], input):focus-visible {
+  outline: 3px solid var(--color-focus-ring);
+  outline-offset: 2px;
+}
+
+.notes {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.notes,
+.context {
+  font-size: var(--font-size-sm);
+  color: var(--color-text-muted);
+}
+
+.ack input {
+  flex: none;
+  width: 1.125rem;
+  height: 1.125rem;
+  accent-color: var(--color-accent);
+}
+
+.section form {
+  grid-template-columns: minmax(0, 1fr);
+  font-size: var(--font-size-md);
+  color: var(--color-text);
+}
+
+@media (max-width: 35rem) {
+  .actions {
+    gap: var(--space-1);
+  }
+
+  .section form button {
+    white-space: normal;
+  }
+
+  .section form input,
+  .section form textarea {
+    min-width: 0;
+    font-size: 1rem;
+  }
+}

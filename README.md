@@ -25,7 +25,7 @@ Users can record an optional USD total when adding, completing, or editing compl
 
 ### Vehicle views
 
-The vehicle detail redesign passed manual acceptance and is approved for production. This application release uses the existing schema, permissions and private document storage. It requires no migration or environment changes.
+The three vehicle views are live in production. The [odometer migration](docs/releases/vehicle-mileage-history/README.md) passed production validation. Mileage history requires an authenticated permanent-user session with an explicit boolean false for `is_anonymous`.
 
 The vehicle page opens on **Overview**. Open maintenance is sorted by urgency, including work without a due date. **Mark done** is available on each open row. The review count opens **Documents** with **Needs review** selected and clears other filters. Recent service shows up to three completed items. **View all history** opens **History**, grouped by completion year with the newest work first.
 
@@ -38,6 +38,14 @@ Combine document type and review status with a case-insensitive search of filena
 **Clear filters** restores the list. Filtering and collapsing keep open work in memory. A document can leave the current results after a successful save, for example when its first review moves it out of **Needs review**. The review form prioritizes fields for the selected type. **Show additional fields** reveals other choices. Populated fields remain visible when the type changes.
 
 Use Left and Right Arrow to move between tabs, or Home and End to reach the first and last tabs. Switching tabs keeps drafts, selected files and invoice save recovery in memory. Leaving the vehicle page or reloading it can discard that state.
+
+### Vehicle mileage history
+
+**Last recorded mileage** on Overview shows the latest dated observation and source. **View mileage history** expands the list in place, 50 groups per page. Expand a date and mileage pair to see every source. Select a service to reveal its maintenance record in History. Completed services with mileage, including zero, contribute directly using the same local completion day as History. Reopening a service removes its contribution until it is completed again. Manual readings remain independent.
+
+Choose **Add reading** to record whole miles, a local calendar day through today and optional notes. Review nearby readings and select **Save reading**. Confirm intentional duplicates and decreases. Different values on the latest day show **Readings need review**. A later decrease stays visible without estimating distance or assuming a replacement offset. Future dates are flagged and excluded from the latest reading.
+
+A contributor or garage owner can edit an independent reading from its menu. Only an owner can delete one after confirmation. A concurrent change keeps your draft for comparison. After an uncertain insert, use **Retry same save** to check the original submission before trying again. A failed or incomplete collection hides the result until a successful retry. Data is loaded in bounded requests into memory. Separate reads can race with concurrent writes.
 
 ### Attach a document
 
@@ -138,7 +146,7 @@ The browser communicates directly with Supabase for authentication and applicati
 
 The application uses `garages`, `garage_members`, `profiles`, `vehicles`, `maintenance_items`, `ideas`, `vehicle_documents`, `vehicle_document_reviews`, and `maintenance_item_documents`. The `ensure_user_setup` RPC resolves the active garage and repairs missing initial setup. Role management uses `set_garage_member_role`, and the vehicle page uses `is_garage_owner` to decide whether to offer owner actions.
 
-The historical public schema snapshot is in `supabase/baseline/`, and generated types are in `lib/database.types.ts`. The first file in `supabase/migrations/` reconstructs that snapshot in a fresh, initialized local Supabase PostgreSQL 17 database. The six incremental migrations follow in timestamp order. All seven migrations were verified on a fresh local stack and again with an explicitly local reset. The generated public schema matched the checked-in types.
+The historical public schema snapshot is in `supabase/baseline/`, and generated types are in `lib/database.types.ts`. The first file in `supabase/migrations/` reconstructs that snapshot in a fresh, initialized local Supabase PostgreSQL 17 database. The original seven migrations passed fresh replay and an approved local reset. The preserved local stack now records ten versions, including service cost, invoice creation and independent odometer readings.
 
 The stack uses Docker project ID `digital-glovebox-local`. The local ports are `34321` for API and Auth, `34322` for PostgreSQL, `34323` for Studio, and `34324` for mail capture. Seeding and optional analytics are disabled. Use an unlinked checkout with local-only configuration and synthetic test data.
 

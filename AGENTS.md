@@ -84,6 +84,7 @@ Tables currently referenced:
 - `vehicle_documents`
 - `vehicle_document_reviews`
 - `maintenance_item_documents`
+- `vehicle_odometer_readings` (validated locally and in production)
 
 Key RPCs used by the application:
 
@@ -117,6 +118,8 @@ Do not execute or propose executing schema changes, RLS or Storage policy change
 - Idea statuses currently used are `open`, `planned`, and `done`.
 - A maintenance item is completed when `completed_at` is non-null.
 - Completed records support historical service dates, service mileage, and a provider or self-performed work.
+- Combine independent readings with completed service mileage using the History completion-day helper. Preserve zero and all matching sources. Never copy service readings into the odometer table, infer current mileage or select a winner on a conflicting latest day. Require complete scoped collections and check both neighboring days for decreases.
+- Members may record independent readings. Only their contributor or an owner can correct them, and deletion requires an owner and explicit confirmation. Keep actor and timestamp fields database-managed. Match writes by garage, vehicle, ID and exact original `updated_at` string including microseconds. Require one returned row. Recover inserts only by stable UUID and exact authorized payload and contributor match.
 - Only garage owners can delete maintenance after explicit confirmation. Check the returned row before reporting success. The existing cascade removes document links while preserving original documents, saved reviews, and Storage objects.
 - Add Maintenance prevents overlapping submissions. Identical titles are valid for recurring work.
 - An incomplete item is overdue before today and upcoming when due within 30 days.

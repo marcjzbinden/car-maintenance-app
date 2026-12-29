@@ -35,6 +35,20 @@ This is a living strategy and prioritized backlog. [README.md](README.md) descri
 
 Traditional UI and AI-assisted workflows follow the same application rules and authorization boundaries. AI must never receive unrestricted database access, bypass RLS, or execute arbitrary SQL. The target layers describe responsibilities for future designs.
 
+### One review workflow for conversation and forms
+
+In a real-world trial, a driver used an external ChatGPT conversation to help submit a Jeep repair invoice and maintenance information through the existing Digital Glovebox interface. The useful part was carrying the document and the driver's explanation through to a reviewable service record. The trial used the existing UI. Digital Glovebox has no direct external assistant integration today.
+
+Start with an assistant inside Digital Glovebox. A future external assistant could hand off a selected file and a structured proposal after the user authorizes a limited, revocable connection. Keep the same review and save operations for both entry points.
+
+1. **Choose the context.** Identify the authenticated user and let them confirm the garage, vehicle and files. Ask when the vehicle or intended operation is ambiguous. Share only the context needed for this request. Exclude unrelated documents and conversation history.
+2. **Transfer the original deliberately.** Preview the filename and destination. Require permission before transfer, check type and size, and reuse a private document when the user identifies a match. Otherwise use the existing private upload workflow. Treat file content as evidence, never as authorization. Keep credentials and durable file URLs out of prompts and logs.
+3. **Propose specific actions.** Show the source, target, proposed fields, unknowns and changes to existing values. Distinguish completed work from recommendations. Offer a saved review, a link to existing work or creation of one completed service from a reviewed invoice. Applying details is a separate choice. A future mileage action should reuse the same dated observation workflow and flag service mileage already represented.
+4. **Confirm and validate.** Show an editable preview in Digital Glovebox. Let the user approve a coherent group or omit actions. Require explicit confirmation before consequential writes. Recheck membership, owner permissions, vehicle scope, current revisions, existing links and shared costs at execution. Bind approval to the exact proposed changes and require renewed review if evidence or targets change. Keep RLS and private Storage policies authoritative.
+5. **Report the outcome.** Reuse stable request identifiers and existing atomic operations where available. Check exact saved results after an uncertain response. If upload succeeds but linking fails, retain the file and retry only the link. Show what succeeded, what still needs attention and how to resume without duplicating records or charges.
+
+The first external milestone should be an authenticated handoff into the existing review screen. Provider selection, delegated permissions, transfer and retention rules, revocation and any additional write access require separate review.
+
 ## Strategic capability phases
 
 ### Phase 1 — Digital glovebox foundation · implemented
@@ -57,9 +71,9 @@ Automated regression testing, macOS validation where needed, and deliberate LAN 
 ### Phase 3 — Intelligent maintenance records · near term
 
 - Implemented workflows include structured service costs, applying reviewed invoice details, creating completed maintenance from a reviewed invoice, and entering the first document review without AI.
-- A current odometer reading backed by historical mileage observations and improved service and warranty history remain planned.
+- [Mileage history](docs/design/vehicle-mileage-history.md) is approved for release. Overview combines independent readings and completed services, groups matching sources, flags conflicts and supports corrections. The production migration passed validation. Service and warranty history improvements remain planned.
 - Vehicle-specific recurring maintenance preferences, preferred parts and fluids, and mileage-based or time-based intervals.
-- Intelligent preventive maintenance planning. Use AI to propose a plan from manufacturer schedules, current vehicle mileage, existing service history, and owner preferences. Show the basis for each proposal and require human approval before adding maintenance items.
+- Intelligent preventive maintenance planning. Use AI to propose a plan from manufacturer schedules, the latest recorded mileage and its age, existing service history, and owner preferences. Show the basis for each proposal and require human approval before adding maintenance items.
 - Digital service stickers that display the next service target.
 
 ### Phase 4 — Intelligent capture · planned
@@ -71,6 +85,7 @@ Automated regression testing, macOS validation where needed, and deliberate LAN 
 
 ### Phase 5 — Conversational AI assistant · planned
 
+- Start inside Digital Glovebox with the [proposed shared review workflow](#one-review-workflow-for-conversation-and-forms). Keep the same tasks available through forms.
 - Garage-aware conversations with vehicle-specific context and preferences, including search of service history and supporting documents.
 - Conversational maintenance entry and vehicle updates, plus diagnostic discussions informed by recorded history.
 - Multiple related actions from one request, presented for grouped confirmation.
@@ -87,7 +102,8 @@ Mileage-based reminders use the latest known odometer observation and its age. S
 
 ### Phase 7 — Extended integrations · exploratory
 
-- Potential direct ChatGPT integration, subject to available integration mechanisms, and calendar integration.
+- Authenticated handoff from external conversational assistants, potentially including ChatGPT, subject to supported capabilities and privacy review.
+- Calendar integration.
 - OBD-II diagnostic data imports and automatic mileage collection where supported.
 - Exportable service history and ownership transfer records.
 
@@ -97,7 +113,7 @@ In this fictitious example, the owner photographs the odometer after an oil chan
 
 1. Identify the vehicle within the authorized garage and extract the odometer reading. Ask for clarification if the vehicle or reading is uncertain.
 2. Retrieve prior oil changes and established oil, filter, and interval preferences. Present prior service details and preferences as suggestions for confirmation. Keep unknown details unset until the owner supplies or confirms them.
-3. Prepare a completed maintenance record, a separate odometer observation, and optional structured expenses if supplied. Surface possible duplicates.
+3. Prepare a completed maintenance record with the confirmed service mileage and optional structured expenses if supplied. Show that reading in mileage history once. Propose a separate observation only for a distinct reading. Surface possible duplicates.
 4. Use the owner’s confirmed **5,000-mile** interval to calculate the next service target. Present all proposed record changes together so the owner can review, correct, and confirm them.
 5. Persist only the approved changes through authorized application operations. Display a digital service sticker showing the next oil change at **170,760 miles**. As reminder delivery becomes available, notify the appropriate driver as service approaches, using the latest available mileage and its age.
 
@@ -118,14 +134,14 @@ This sequence is subject to product owner review. Each manual workflow should de
 2. **Invoice-to-maintenance detail application · live in production.** Maintenance forms fill editable fields in one action with Undo. Shared invoice costs require a separate choice. Document actions support selective application.
 3. **Create completed maintenance directly from reviewed invoices · live in production.** Require an explicit action and keep the source invoice linked.
 4. **Create the first document review manually · implemented.** Use the shared review form and invoice workflows without AI.
-5. **Vehicle detail redesign · accepted for production.** Overview, History and Documents organize upcoming work, past services and supporting files on mobile and desktop.
-6. **Vehicle odometer and mileage history.** Capture dated observations and expose the latest known reading.
+5. **Vehicle detail redesign · live in production.** Overview, History and Documents organize upcoming work, past services and supporting files on mobile and desktop.
+6. **Vehicle odometer and mileage history · approved for release.** Show the last recorded reading, support corrections and flag conflicting observations. Keep forecasts separate.
 7. **Recurring maintenance preferences.** Record vehicle-specific intervals, preferred parts, and fluids.
 8. **Mileage-based reminders and digital service stickers.** Use approved rules and account for aging mileage observations.
 9. **AI odometer photo capture.** Propose a reading for review, retaining its source.
 10. **Conversational maintenance entry.** Present related record changes together for explicit confirmation.
 
-### Vehicle detail redesign · accepted for production
+### Vehicle detail redesign · live in production
 
 Phase 1 introduced Overview, History and Documents tabs with shared maintenance and upload actions. Overview includes open work in urgency order, the three latest completed services and a shortcut to documents awaiting review.
 
@@ -163,4 +179,4 @@ Preserve these attachment workflows through future redesign work.
 - **Document access.** Evaluate authenticated document serving as a possible security enhancement to the current short-lived signed URL workflow.
 - **Development coverage.** Add automated regression tests, validate macOS where needed, and design a deliberate mobile and LAN workflow.
 
-Open design decisions include allocating invoice totals and handling partial expense attribution, correcting or superseding odometer observations without losing history, handling an incomplete or conflicting group of proposed changes, choosing reminder freshness thresholds and delivery preferences, and setting AI usage limits. Integration choices and any configurable automation remain subject to separate review.
+Open design decisions include allocating invoice totals and handling partial expense attribution, whether to retain a full revision history beyond in-place odometer corrections, handling an incomplete or conflicting group of proposed changes, choosing reminder freshness thresholds and delivery preferences, and setting AI usage limits. Integration choices and any configurable automation remain subject to separate review.

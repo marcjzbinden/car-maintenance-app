@@ -335,6 +335,53 @@ export type Database = {
           },
         ]
       }
+      vehicle_odometer_readings: {
+        Row: {
+          created_at: string
+          created_by: string | null
+          garage_id: string
+          id: string
+          mileage: number
+          notes: string | null
+          observed_on: string
+          updated_at: string
+          updated_by: string | null
+          vehicle_id: string
+        }
+        Insert: {
+          created_at?: string
+          created_by?: string | null
+          garage_id: string
+          id: string
+          mileage: number
+          notes?: string | null
+          observed_on: string
+          updated_at?: string
+          updated_by?: string | null
+          vehicle_id: string
+        }
+        Update: {
+          created_at?: string
+          created_by?: string | null
+          garage_id?: string
+          id?: string
+          mileage?: number
+          notes?: string | null
+          observed_on?: string
+          updated_at?: string
+          updated_by?: string | null
+          vehicle_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "odometer_vehicle_garage_fkey"
+            columns: ["vehicle_id", "garage_id"]
+            isOneToOne: false
+            referencedRelation: "vehicles"
+            referencedColumns: ["id", "garage_id"]
+          },
+        ]
+      }
       vehicles: {
         Row: {
           created_at: string

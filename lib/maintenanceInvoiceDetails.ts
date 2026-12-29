@@ -1,6 +1,7 @@
 import type { Tables } from "@/lib/database.types";
 import { dateOnlyToNoonUtc } from "@/lib/maintenanceDates";
 import { supabase } from "@/lib/supabaseClient";
+import { MAX_POSTGRES_INTEGER } from "@/lib/mileage";
 
 export type MaintenanceInvoiceItem = Pick<
   Tables<"maintenance_items">,
@@ -33,7 +34,6 @@ export type InvoiceEvidence = Pick<Tables<"vehicle_document_reviews">, "document
   requiresUnsharedInvoice?: boolean;
 };
 
-export const MAX_POSTGRES_INTEGER = 2_147_483_647;
 const MAX_SERVICE_COST = 9_999_999_999.99;
 export const serviceCostFormat = new Intl.NumberFormat("en-US", {
   style: "currency",
