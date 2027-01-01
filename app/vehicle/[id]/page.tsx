@@ -40,19 +40,11 @@ import { getStatus } from "@/lib/maintenanceDates";
 import { MAX_POSTGRES_INTEGER, parseMileage as parseServiceMileage } from "@/lib/mileage";
 import { confirmServiceMileage, loadVehicleMaintenance } from "@/lib/vehicleMileage";
 import { MileageSection } from "./MileageSection";
+import { VehicleHeader, type VehicleRow } from "./VehicleHeader";
 import { useVehicleDocuments } from "@/lib/useVehicleDocuments";
 import { createUuidV4 } from "@/lib/uuid";
 import { createVehicleDocumentSignedUrl } from "@/lib/vehicleDocumentAccess";
 import styles from "./vehicle-detail.module.css";
-
-type VehicleRow = {
-  id: string;
-  garage_id: string;
-  nickname: string;
-  year: string | null;
-  make: string | null;
-  model: string | null;
-};
 
 type MaintenanceRow = {
   id: string;
@@ -164,6 +156,11 @@ const views = ["Overview", "History", "Documents"] as const;
 type VehicleView = (typeof views)[number];
 
 export default function VehicleDetailPage() {
+  const { id } = useParams<{ id: string }>();
+  return <VehicleDetail key={id} vehicleId={id} />;
+}
+
+function VehicleDetail({ vehicleId }: { vehicleId: string }) {
   const historyPanel = useRef<HTMLDivElement>(null);
   const [historyStart, setHistoryStart] = useState(0);
   const [maintenanceError, setMaintenanceError] = useState(false);
@@ -176,8 +173,6 @@ export default function VehicleDetailPage() {
   }
 
   const router = useRouter();
-  const params = useParams<{ id: string }>();
-  const vehicleId = params.id;
 
   const [loading, setLoading] = useState(true);
   const [userId, setUserId] = useState<string | null>(null);
@@ -286,10 +281,12 @@ export default function VehicleDetailPage() {
     [items],
   );
 
-  async function loadAll() {
+  async function loadAll(garageId = vehicle?.garage_id) {
+    if (!garageId) throw new Error("Garage unavailable.");
     const { data: vData, error: vErr } = await supabase
       .from("vehicles")
       .select("id, garage_id, nickname, year, make, model")
+      .eq("garage_id", garageId)
       .eq("id", vehicleId)
       .single();
 
@@ -516,7 +513,7 @@ export default function VehicleDetailPage() {
         setUserId(setup.userId);
         setDisplayName(setup.displayName);
 
-        await loadAll();
+        await loadAll(setup.garageId);
       } catch {
         setMaintenanceError(true);
       } finally {
@@ -1137,6 +1134,21 @@ export default function VehicleDetailPage() {
     );
   }
 
+  function switchVehicle(id: string) {
+    const documents = libraryRef.current?.switchState();
+    if (uncertainInvoiceSave) {
+      window.alert("Retry the uncertain invoice save or explicitly close that draft before switching vehicles.");
+      return;
+    }
+    if (addingRef.current || maintenanceSaveRef.current || deletingRef.current || documents === "busy") {
+      window.alert("Wait for the current operation to finish before switching vehicles.");
+      return;
+    }
+    if ((showAddItem || documents === "draft") &&
+      !window.confirm("Switch vehicles and discard unfinished forms, document choices and selected files?")) return;
+    router.push("/vehicle/" + id);
+  }
+
   const itemIds = new Set(items.map(item => item.id));
   const missingLinks = documentData.links.some(link => !itemIds.has(link.maintenance_item_id));
   const awaitingReview = documentData.documents.filter((doc) => !documentData.reviewsByDocumentId[doc.id]);
@@ -1213,13 +1225,7 @@ export default function VehicleDetailPage() {
 
   return (
     <AppShell authenticated displayName={displayName} contentWidth="narrow">
-      <PageHeader
-        title={vehicle.nickname}
-        description={
-          [vehicle.year, vehicle.make, vehicle.model].filter(Boolean).join(" ") ||
-          "Vehicle details"
-        }
-      />
+      <VehicleHeader vehicle={vehicle} onSwitch={switchVehicle} />
 
       {(maintenanceError || missingLinks) && <p role="alert">Maintenance or links may be incomplete. Refresh before continuing.{" "}
         <Button onClick={() => void Promise.allSettled([loadAll(), documentData.loadDocuments()])}>Retry</Button>

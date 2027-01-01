@@ -1,0 +1,99 @@
+.header {
+  position: relative;
+  margin-bottom: var(--space-6);
+  overflow-wrap: anywhere;
+}
+
+.header .heading {
+  margin-bottom: 0;
+}
+
+.heading > div {
+  max-width: 100%;
+}
+
+.header button {
+  text-align: left;
+  cursor: pointer;
+  border-radius: var(--radius-sm);
+  min-height: 2.75rem;
+}
+
+.header button:focus-visible {
+  outline: 3px solid var(--color-focus-ring);
+  outline-offset: 2px;
+}
+
+.trigger,
+.panel button {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.trigger {
+  max-width: 100%;
+  font: inherit;
+  letter-spacing: inherit;
+}
+
+.trigger svg {
+  flex: none;
+  color: var(--color-text-muted);
+}
+
+.trigger[aria-expanded="true"] svg {
+  transform: rotate(180deg);
+}
+
+.trigger:hover,
+.retry,
+.current {
+  color: var(--color-accent);
+}
+
+.panel {
+  position: absolute;
+  z-index: 10;
+  top: calc(100% + var(--space-2));
+  left: 0;
+  width: min(23rem, 100%);
+  max-height: min(23rem, 50dvh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: var(--space-2);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-raised);
+  box-shadow: var(--shadow-card);
+}
+
+.panel button {
+  width: 100%;
+  justify-content: space-between;
+  padding: var(--space-2) var(--space-3);
+  color: var(--color-text-strong);
+  font-weight: 650;
+  font-size: var(--font-size-sm);
+  scroll-margin: var(--space-2);
+}
+
+.panel button:hover {
+  background: var(--color-surface-hover);
+}
+
+.panel button[aria-current] {
+  background: var(--color-info-surface);
+}
+
+.panel small {
+  display: block;
+  color: var(--color-text-muted);
+  font-weight: 400;
+  font-size: var(--font-size-sm);
+}
+
+.current {
+  flex: none;
+  font-size: var(--font-size-xs);
+}

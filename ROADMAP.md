@@ -76,6 +76,10 @@ Automated regression testing, macOS validation where needed, and deliberate LAN 
 - Intelligent preventive maintenance planning. Use AI to propose a plan from manufacturer schedules, the latest recorded mileage and its age, existing service history, and owner preferences. Show the basis for each proposal and require human approval before adding maintenance items.
 - Digital service stickers that display the next service target.
 
+### Optional vehicle profile photos · planned
+
+Allow users to upload, replace or remove a vehicle photo. Keep profile images private, enforce garage authorization and store them separately from maintenance documents. Show responsive thumbnails on garage cards and a small photo beside the vehicle name in the detail header. Future AI-assisted identification could suggest vehicle details from a photo for human review before saving.
+
 ### Phase 4 — Intelligent capture · planned
 
 - A universal camera capture entry point with automatic recognition of the information type.

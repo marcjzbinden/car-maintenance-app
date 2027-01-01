@@ -39,6 +39,8 @@ Combine document type and review status with a case-insensitive search of filena
 
 Use Left and Right Arrow to move between tabs, or Home and End to reach the first and last tabs. Switching tabs keeps drafts, selected files and invoice save recovery in memory. Leaving the vehicle page or reloading it can discard that state.
 
+In a garage with multiple vehicles, select the vehicle name in the header to switch directly to another vehicle’s Overview. The menu marks the current vehicle. Use the arrow keys, Home, End and Escape to navigate or dismiss it. Switching asks before discarding open forms and selected files. Resolve an uncertain invoice save or explicitly close its draft first.
+
 ### Vehicle mileage history
 
 **Last recorded mileage** on Overview shows the latest dated observation and source. **View mileage history** expands the list in place, 50 groups per page. Expand a date and mileage pair to see every source. Select a service to reveal its maintenance record in History. Completed services with mileage, including zero, contribute directly using the same local completion day as History. Reopening a service removes its contribution until it is completed again. Manual readings remain independent.

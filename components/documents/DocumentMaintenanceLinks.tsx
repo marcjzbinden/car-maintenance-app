@@ -198,7 +198,8 @@ export function DocumentMaintenanceLinks({
   );
 
   return (
-    <div className={styles.panel} id={"links-" + documentId}>
+    <div className={styles.panel} id={"links-" + documentId}
+      data-link-state={busy ? "busy" : chooser || applyTo ? "draft" : undefined}>
       <div className={styles.headingRow}>
         <h4 className={styles.title}>Linked maintenance records ({linkedItems.length})</h4>
         {chooser || applyTo ? (

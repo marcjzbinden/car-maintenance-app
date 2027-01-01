@@ -40,6 +40,7 @@ type ReviewWritePayload = Omit<
   "reviewed_at" | "reviewed_by"
 >;
 export type DocumentLibraryHandle = {
+  switchState: () => "busy" | "draft" | "idle";
   openUpload: (trigger: HTMLButtonElement) => void;
   showUnreviewed: () => void;
 };
@@ -218,6 +219,8 @@ export function VehicleDocumentsSection({
   const [announcement, setAnnouncement] = useState("");
 
   const [showUpload, setShowUpload] = useState(false);
+  const [uploadBusy, setUploadBusy] = useState(false);
+  const library = useRef<HTMLElement>(null);
   const [openingDocumentId, setOpeningDocumentId] = useState<string | null>(null);
   const [downloadingDocumentId, setDownloadingDocumentId] = useState<string | null>(null);
   const [deletingDocumentId, setDeletingDocumentId] = useState<string | null>(null);
@@ -263,6 +266,14 @@ export function VehicleDocumentsSection({
   }
 
   useImperativeHandle(libraryRef, () => ({
+    switchState() {
+      // Collapsed or filtered records can still have active link forms.
+      if (uploadBusy || savingReviewDocumentId || analyzingDocumentId || deletingDocumentId ||
+        library.current?.querySelector('[data-link-state="busy"]')) return "busy" as const;
+      if (showUpload || Object.keys(draftByDocumentId).length || Object.keys(analysisByDocumentId).length ||
+        library.current?.querySelector('[data-link-state="draft"]')) return "draft" as const;
+      return "idle" as const;
+    },
     showUnreviewed() {
       setSearch("");
       setTypeFilter("");
@@ -279,7 +290,8 @@ export function VehicleDocumentsSection({
         setShowUpload(true);
       }
     },
-  }), [showUpload]);
+  }), [showUpload, uploadBusy, savingReviewDocumentId, analyzingDocumentId, deletingDocumentId,
+    draftByDocumentId, analysisByDocumentId]);
 
   async function openDocument(document: VehicleDocument, download: boolean) {
     const pendingWindow = window.open("", "_blank");
@@ -655,7 +667,7 @@ export function VehicleDocumentsSection({
   }
 
   return (
-    <section className={styles.section} aria-labelledby="vehicle-documents-heading">
+    <section ref={library} className={styles.section} aria-labelledby="vehicle-documents-heading">
       <h2 ref={headingRef} id="vehicle-documents-heading" className={styles.srOnly} tabIndex={-1}>
         Documents
       </h2>
@@ -682,6 +694,7 @@ export function VehicleDocumentsSection({
             currentUserId={currentUserId}
             fileInputRef={fileInputRef}
             submitLabel="Upload document"
+            onBusy={setUploadBusy}
             onCancel={closeUploadPanel}
             onUploaded={async ({ filename }) => {
               resetFilters();
